@@ -1,0 +1,32 @@
+name: Check the exported Ollama endpoint
+on:
+  push:
+    branches: ['ci/check-ollama-fixture-54d761ea40']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      OLLAMA_BASE_URL: http://custom-ollama.test:1234
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 54d761ea40e09f2f20739c011a464a8ca73e7af4
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - name: Reproduce failure before the fixture change
+        run: |
+          git fetch --no-tags --depth=1 origin 3d82d88a30541230582908b03e8adee1b64eb439
+          git checkout --quiet --detach 3d82d88a30541230582908b03e8adee1b64eb439
+          if node_modules/.bin/vitest run test/providers/redteamUiTargets.test.ts -t 'exported Ollama tag' > "$RUNNER_TEMP/test.log" 2>&1; then exit 1; fi
+          cat "$RUNNER_TEMP/test.log"
+          grep -F 'custom-ollama.test:1234' "$RUNNER_TEMP/test.log"
+      - name: Check both Ollama suites after the fixture change
+        run: |
+          git checkout --quiet --detach 54d761ea40e09f2f20739c011a464a8ca73e7af4
+          node_modules/.bin/vitest run --sequence.shuffle --sequence.seed=38421 test/providers/ollama.test.ts test/providers/redteamUiTargets.test.ts
