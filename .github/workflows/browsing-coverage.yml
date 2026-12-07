@@ -1,0 +1,38 @@
+name: Compare browsing tests and user interactions
+on:
+  push:
+    branches: [ci/browsing-coverage-80232dc9a11c]
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Browsing workflows in PR 12892
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm install --global npm@11.11.0 --registry=https://registry.npmjs.org/
+      - run: npm ci --no-fund --no-audit --registry=https://registry.npmjs.org/
+      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - name: Compare shuffled cases and source positions
+        run: |
+          cp -r .review-evidence "$RUNNER_TEMP/browsing"
+          python3 "$RUNNER_TEMP/browsing/paired-app.py" 12892
+          python3 "$RUNNER_TEMP/browsing/paired-summary.py" 12892
+      - name: Compare responses to four behavioral faults
+        run: |
+          python3 "$RUNNER_TEMP/browsing/browsing-probes.py"
+          python3 "$RUNNER_TEMP/browsing/browsing-report.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: browsing-12892
+          path: ${{ runner.temp }}/browsing/pr-12892
+          if-no-files-found: error
