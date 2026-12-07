@@ -1,0 +1,61 @@
+name: Compare same-drive and cross-drive providers on Windows
+on:
+  push:
+    branches: ['ci/interpreter-drive-comparison-12918-f4149ac38c']
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Test the ${{ matrix.revision }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"revision": "target on one drive", "pin": "5ce0235c5873dd9c94d376de85ccc367a716ccc7", "temp": "repo"}, {"revision": "target with #12953 across drives", "pin": "c458934c00940b5461cc672ccdcf26fed975a990", "temp": "system"}, {"revision": "PR on one drive", "pin": "f4149ac38cd13f231c63bfc537a74830a3911163", "temp": "repo"}, {"revision": "PR with #12953 across drives", "pin": "6733a0b4cba065fe1d7a67f3fc08373e3a58f4c5", "temp": "system"}]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select source revision
+        run: |
+          Copy-Item .review-evidence/interpreters.py "$env:RUNNER_TEMP/interpreters.py"
+          git switch --detach ${{ matrix.pin }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: 3.14.8
+      - uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199
+        with:
+          ruby-version: '4.0.9'
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: restore
+        with:
+          path: node_modules
+          key: node-modules-Windows-node22.22-${{ hashFiles('package-lock.json') }}
+      - name: Install locked dependencies
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: |
+          npm install -g npm@11.11.0
+          npm ci --no-audit --no-fund
+      - name: Run unit and integration cases with native interpreters
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          if ("${{ matrix.temp }}" -eq "repo") {
+            $env:TMP = Join-Path $env:GITHUB_WORKSPACE ".tmp-12918"
+            $env:TEMP = $env:TMP
+            New-Item -Type Directory -Path $env:TMP | Out-Null
+          }
+          $same = ([System.IO.Path]::GetPathRoot($env:GITHUB_WORKSPACE) -eq [System.IO.Path]::GetPathRoot($env:TEMP))
+          if ($same -ne ("${{ matrix.temp }}" -eq "repo")) { throw "Unexpected drive layout" }
+          Write-Output "Source: $env:GITHUB_WORKSPACE"
+          Write-Output "Temp: $env:TEMP"
+          node --version
+          python --version
+          ruby --version
+          python "$env:RUNNER_TEMP/interpreters.py"
