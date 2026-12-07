@@ -1,0 +1,40 @@
+name: Check Go provider test after combining PRs 12895 and 12666
+on:
+  push:
+    branches: ['ci/check-go-wrapper-69fcb7c24a']
+permissions:
+  contents: read
+jobs:
+  combine:
+    name: Go provider tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025-vs2026, macOS-latest, ubuntu-latest]
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+      - name: Check the fix and the consolidated test
+        run: |
+          git diff --exit-code aee89403db82a6ce7644bdaa4d5fd6d8a0f2c5b5 HEAD -- src/providers/golangCompletion.ts
+          git diff 50033ec6f8483da0cd8c9da7f5b5e968e4ba60bf HEAD -- src/providers/golangCompletion.ts test/providers/golangCompletion.test.ts
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Test the combined Go provider suite
+        run: node node_modules/vitest/vitest.mjs run --maxWorkers=1 test/providers/golangCompletion.test.ts
+      - name: Verify that the test fails on Windows without the fix
+        if: runner.os == 'Windows'
+        run: |
+          git restore --source=50033ec6f8483da0cd8c9da7f5b5e968e4ba60bf src/providers/golangCompletion.ts
+          if node node_modules/vitest/vitest.mjs run --maxWorkers=1 test/providers/golangCompletion.test.ts -t 'runs a nested package'; then exit 1; fi

@@ -92,6 +92,9 @@ describe('GolangProvider', () => {
     const result = await cliState.withEnvFileOverrides({ PROMPTFOO_REVIEW_ENV_PROBE: 'file' }, () =>
       named.callApi(prompt, context),
     );
+    const executable = execute.mock.lastCall![0];
+    expect(execute.mock.calls[1][1].slice(0, 3)).toEqual(['build', '-o', executable]);
+    expect(path.extname(executable)).toBe(process.platform === 'win32' ? '.exe' : '');
     expect(result).toEqual({ output: 'answer' });
   });
 
