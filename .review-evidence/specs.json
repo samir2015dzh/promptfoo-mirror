@@ -1,0 +1,56 @@
+{
+  "12905": {
+    "base": "f3df7a36223c32cfc1a211ba466a99494c5de2f4",
+    "head": "80a8ccfb58492cf32841f76a2d0ff60dd0b6051e",
+    "probes": [
+      {
+        "name": "Use one Messages cache namespace across provider labels",
+        "file": "src/providers/anthropic/messages.ts",
+        "from": "${this.modelName}:${this.getCacheIdentityHash()}:${this.getCacheNamespace()}",
+        "to": "${this.modelName}:${this.getCacheIdentityHash()}:shared",
+        "head_files": [
+          "test/providers/anthropic/messages.test.ts"
+        ],
+        "base_files": [
+          "test/providers/anthropic/messages.test.ts"
+        ]
+      },
+      {
+        "name": "Price resumed Messages as a single request on replay",
+        "file": "src/providers/anthropic/messages.ts",
+        "from": "message.billedCalls ?? [message]",
+        "to": "[message]",
+        "head_files": [
+          "test/providers/anthropic/messages.test.ts"
+        ],
+        "base_files": [
+          "test/providers/anthropic/messages.test.ts"
+        ]
+      },
+      {
+        "name": "Bill only the last request of a multi-request Messages turn",
+        "file": "src/providers/anthropic/messages.ts",
+        "from": "const cost = this.calculateMessageCosts(config, responses);",
+        "to": "const cost = this.calculateMessageCosts(config, responses.slice(-1));",
+        "head_files": [
+          "test/providers/anthropic/messages.test.ts"
+        ],
+        "base_files": [
+          "test/providers/anthropic/messages.test.ts"
+        ]
+      },
+      {
+        "name": "Resnapshot cumulative Claude usage on each user submission",
+        "file": "src/providers/claude-agent-sdk.ts",
+        "from": "captureUsageBaseline ??= (async",
+        "to": "captureUsageBaseline = (async",
+        "head_files": [
+          "test/providers/claude-agent-sdk.test.ts"
+        ],
+        "base_files": [
+          "test/providers/claude-agent-sdk.test.ts"
+        ]
+      }
+    ]
+  }
+}
