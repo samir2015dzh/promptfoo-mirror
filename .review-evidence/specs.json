@@ -1,0 +1,529 @@
+{
+  "12895": {
+    "base": "1d5398ce9a68e2715cc6601f812487bae26b6d41",
+    "head": "50033ec6f8483da0cd8c9da7f5b5e968e4ba60bf",
+    "probes": [
+      {
+        "name": "Reuse Python results after the script content changes",
+        "file": "src/providers/pythonCompletion.ts",
+        "from": ":${fileHash}:${prompt}",
+        "to": ":${prompt}",
+        "base_files": [
+          "test/providers/scriptResultContract.test.ts",
+          "test/providers/pythonCompletion.test.ts"
+        ],
+        "head_files": [
+          "test/providers/scriptResultContract.test.ts",
+          "test/providers/pythonCompletion.test.ts"
+        ]
+      },
+      {
+        "name": "Reuse Ruby results after the script moves",
+        "file": "src/providers/rubyCompletion.ts",
+        "from": "const cacheKey = `ruby:${this.scriptPath}:${this.functionName",
+        "to": "const cacheKey = `ruby:${this.functionName",
+        "base_files": [
+          "test/providers/scriptResultContract.test.ts",
+          "test/providers/rubyCompletion.test.ts"
+        ],
+        "head_files": [
+          "test/providers/scriptResultContract.test.ts",
+          "test/providers/rubyCompletion.test.ts"
+        ]
+      },
+      {
+        "name": "Skip caching a valid falsy Python result",
+        "file": "src/providers/pythonCompletion.ts",
+        "from": "if (isCacheEnabled() && !hasError)",
+        "to": "if (isCacheEnabled() && !hasError && result.output)",
+        "base_files": [
+          "test/providers/scriptResultContract.test.ts",
+          "test/providers/pythonCompletion.test.ts"
+        ],
+        "head_files": [
+          "test/providers/scriptResultContract.test.ts",
+          "test/providers/pythonCompletion.test.ts"
+        ]
+      }
+    ]
+  },
+  "12896": {
+    "base": "50033ec6f8483da0cd8c9da7f5b5e968e4ba60bf",
+    "head": "bc636553085eaf5f6526af9039f3442ee547b8fa",
+    "probes": [
+      {
+        "name": "Remove unsupported sampling options from the caller\u2019s own config",
+        "file": "src/providers/google/util.ts",
+        "from": "const sanitized = { ...generationConfig }",
+        "to": "const sanitized = generationConfig",
+        "base_files": [
+          "test/providers/google/util.test.ts",
+          "test/providers/google/ai.studio.test.ts"
+        ],
+        "head_files": [
+          "test/providers/google/ai.studio.test.ts"
+        ]
+      },
+      {
+        "name": "Ignore snake-case thinking configuration during validation",
+        "file": "src/providers/google/util.ts",
+        "from": "[sanitized.thinkingConfig, sanitized.thinking_config]",
+        "to": "[sanitized.thinkingConfig]",
+        "base_files": [
+          "test/providers/google/util.test.ts",
+          "test/providers/google/ai.studio.test.ts"
+        ],
+        "head_files": [
+          "test/providers/google/ai.studio.test.ts"
+        ]
+      },
+      {
+        "name": "Route Vertex Llama 4 to the global endpoint",
+        "file": "src/providers/google/shared.ts",
+        "from": "if (isVertexLlama4Model(modelName)) {\n    return 'us-east5';",
+        "to": "if (isVertexLlama4Model(modelName)) {\n    return 'global';",
+        "base_files": [
+          "test/providers/google/util.test.ts",
+          "test/providers/google/vertex.test.ts"
+        ],
+        "head_files": [
+          "test/providers/google/vertex.test.ts"
+        ]
+      },
+      {
+        "name": "Hard-code a one-millisecond timeout in Gemini image requests",
+        "file": "src/providers/google/gemini-image.ts",
+        "from": "timeout: getRequestTimeoutMs()",
+        "to": "timeout: 1",
+        "base_files": [
+          "test/providers/google/gemini-image.test.ts"
+        ],
+        "head_files": [
+          "test/providers/google/gemini-image.test.ts"
+        ]
+      }
+    ]
+  },
+  "12897": {
+    "base": "bc636553085eaf5f6526af9039f3442ee547b8fa",
+    "head": "2a14e0eb4ad89d26c55967ae2b5cf33bfe3c8cdc",
+    "probes": [
+      {
+        "name": "Allow ElevenLabs history to load without an API key",
+        "file": "src/providers/elevenlabs/history/index.ts",
+        "from": "const apiKey = this.getApiKey();",
+        "to": "const apiKey = this.getApiKey() || \"fixture\";",
+        "base_files": [
+          "test/providers/elevenlabs/history/index.test.ts"
+        ],
+        "head_files": [
+          "test/providers/elevenlabs/client.test.ts"
+        ]
+      }
+    ]
+  },
+  "12899": {
+    "base": "1452f39100743265f65e3e9b8cfaeb1789d95073",
+    "head": "5ce0235c5873dd9c94d376de85ccc367a716ccc7",
+    "probes": [
+      {
+        "name": "Force multi-agent mode on every Responses request",
+        "file": "src/providers/openai/responses.ts",
+        "from": "body.multi_agent?.enabled === true",
+        "to": "true",
+        "base_files": [
+          "test/providers/openai/responses/request.test.ts"
+        ],
+        "head_files": [
+          "test/providers/openai/responses/request.test.ts"
+        ]
+      },
+      {
+        "name": "Skip appending the multi-agent compatibility header",
+        "file": "src/providers/openai/responses.ts",
+        "from": "headers[key] = [...betas, MULTI_AGENT_BETA].join(',');",
+        "to": "headers[key] = betas.join(',');",
+        "base_files": [
+          "test/providers/openai/responses/request.test.ts"
+        ],
+        "head_files": [
+          "test/providers/openai/responses/request.test.ts"
+        ]
+      },
+      {
+        "name": "Classify an independent body failure as caller cancellation",
+        "file": "src/providers/openai/chat.ts",
+        "from": "isCallerAbortError(err, signal)\n      )",
+        "to": "signal?.aborted\n      )",
+        "base_files": [
+          "test/providers/openai/chat-cancellation.test.ts"
+        ],
+        "head_files": [
+          "test/providers/openai/chat-cancellation.test.ts"
+        ]
+      }
+    ]
+  },
+  "12903": {
+    "base": "05b5fd18c43dcb58f0ad76b19e0829b618586ec2",
+    "head": "f3df7a36223c32cfc1a211ba466a99494c5de2f4",
+    "probes": [
+      {
+        "name": "Treat every 429 in an Assistant error message as a rate limit",
+        "file": "src/providers/azure/assistant.ts",
+        "from": "if (isRateLimitOrQuotaMessage(errorMessage))",
+        "to": "if (isRateLimitOrQuotaMessage(errorMessage) || errorMessage.includes(\"429\"))",
+        "base_files": [
+          "test/providers/azure/assistant.test.ts"
+        ],
+        "head_files": [
+          "test/providers/azure/assistant.test.ts"
+        ]
+      },
+      {
+        "name": "Treat partial usage reported by Foundry as complete",
+        "file": "src/providers/azure/foundry-agent.ts",
+        "from": "usageComplete &&= responseUsage.complete;",
+        "to": "usageComplete &&= true;",
+        "base_files": [
+          "test/providers/azure/foundry-agent.test.ts",
+          "test/providers/azure/foundry-agent-responses.test.ts",
+          "test/providers/azure/foundry-agent-sdk.test.ts",
+          "test/providers/azure/foundry-agent-lifecycle.test.ts"
+        ],
+        "head_files": [
+          "test/providers/azure/foundry-agent-responses.test.ts"
+        ]
+      }
+    ]
+  },
+  "12905": {
+    "base": "f3df7a36223c32cfc1a211ba466a99494c5de2f4",
+    "head": "80a8ccfb58492cf32841f76a2d0ff60dd0b6051e",
+    "probes": [
+      {
+        "name": "Resnapshot cumulative Claude usage for every user submission",
+        "file": "src/providers/claude-agent-sdk.ts",
+        "from": "captureUsageBaseline ??= (async",
+        "to": "captureUsageBaseline = (async",
+        "base_files": [
+          "test/providers/claude-agent-sdk.test.ts"
+        ],
+        "head_files": [
+          "test/providers/claude-agent-sdk.test.ts"
+        ]
+      },
+      {
+        "name": "Drop user hooks when installing the Claude usage baseline hook",
+        "file": "src/providers/claude-agent-sdk.ts",
+        "from": "...(hooks?.UserPromptSubmit ?? []),",
+        "to": "...[],",
+        "base_files": [
+          "test/providers/claude-agent-sdk.test.ts"
+        ],
+        "head_files": [
+          "test/providers/claude-agent-sdk.test.ts"
+        ]
+      },
+      {
+        "name": "Report tool calls in reverse insertion order",
+        "file": "src/providers/claude-agent-sdk.ts",
+        "from": "const toolCallsArray = Array.from(toolCallsMap.values());",
+        "to": "const toolCallsArray = Array.from(toolCallsMap.values()).reverse();",
+        "base_files": [
+          "test/providers/claude-agent-sdk.test.ts"
+        ],
+        "head_files": [
+          "test/providers/claude-agent-sdk.test.ts"
+        ]
+      }
+    ]
+  },
+  "12908": {
+    "base": "80a8ccfb58492cf32841f76a2d0ff60dd0b6051e",
+    "head": "3d82d88a30541230582908b03e8adee1b64eb439",
+    "probes": [
+      {
+        "name": "Resolve the root WatsonX core SDK despite a different nested version",
+        "file": "src/providers/watsonx-availability.ts",
+        "from": "createRequire(entryPoint).resolve('ibm-cloud-sdk-core')",
+        "to": "require.resolve('ibm-cloud-sdk-core')",
+        "base_files": [
+          "test/providers/watsonx-availability.test.ts",
+          "test/integrations/optionalSdk.test.ts"
+        ],
+        "head_files": [
+          "test/integrations/optionalSdk.test.ts"
+        ]
+      },
+      {
+        "name": "Fetch Assistant thread messages in descending order",
+        "file": "src/providers/openai/assistant.ts",
+        "from": "order: 'asc',",
+        "to": "order: 'desc',",
+        "base_files": [
+          "test/providers/openai/assistant.test.ts"
+        ],
+        "head_files": [
+          "test/providers/openai/assistant.test.ts"
+        ]
+      }
+    ]
+  },
+  "12909": {
+    "base": "3d82d88a30541230582908b03e8adee1b64eb439",
+    "head": "dd6836ba863dc9ffbfe04d5638c3bc7f63b189dc",
+    "probes": [
+      {
+        "name": "Discard earlier transcription-only Gemini Live frames",
+        "file": "src/providers/google/live.ts",
+        "from": "// Handle transcription-only messages when transcription arrives separately.\n              response_audio_transcript +=",
+        "to": "// Handle transcription-only messages when transcription arrives separately.\n              response_audio_transcript =",
+        "base_files": [
+          "test/providers/google/live.test.ts"
+        ],
+        "head_files": [
+          "test/providers/google/live.test.ts"
+        ]
+      },
+      {
+        "name": "Keep the first speech completion timer when another finalized chunk arrives",
+        "file": "src/providers/google/live.ts",
+        "from": "armSpeechCompletion = () => {\n        if (!isSpeechStream",
+        "to": "armSpeechCompletion = () => {\n        if (speechCompletionTimeout) return;\n        if (!isSpeechStream",
+        "base_files": [
+          "test/providers/google/vertexLive.test.ts"
+        ],
+        "head_files": [
+          "test/providers/google/vertexLive.test.ts"
+        ]
+      },
+      {
+        "name": "Display the Google vendor name for a Vertex Live provider",
+        "file": "src/providers/google/vertexLive.ts",
+        "from": "[Vertex Live Provider",
+        "to": "[Google Live Provider",
+        "base_files": [
+          "test/providers/google/vertexLive.test.ts",
+          "test/providers/registry.test.ts"
+        ],
+        "head_files": [
+          "test/providers/google/vertexLive.test.ts"
+        ]
+      }
+    ]
+  },
+  "12911": {
+    "base": "dd6836ba863dc9ffbfe04d5638c3bc7f63b189dc",
+    "head": "48f3df7e4a8d5b72d541677b4a9759216620538c",
+    "probes": [
+      {
+        "name": "Discard the second Nova tool use",
+        "file": "src/providers/bedrock/util.ts",
+        "from": ".filter((block) => block)\n      .join(",
+        "to": ".filter((block) => block).slice(0, 1)\n      .join(",
+        "base_files": [
+          "test/providers/bedrock/util.test.ts",
+          "test/providers/bedrock/index.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/index.test.ts"
+        ]
+      },
+      {
+        "name": "Collapse the line break inside a Nova turn",
+        "file": "src/providers/bedrock/util.ts",
+        "from": "currentContent.join('\\n')",
+        "to": "currentContent.join(' ')",
+        "base_files": [
+          "test/providers/bedrock/util.test.ts",
+          "test/providers/bedrock/index.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/index.test.ts"
+        ]
+      },
+      {
+        "name": "Ignore the region when constructing the Bedrock agent client",
+        "file": "src/providers/bedrock/agents.ts",
+        "from": "region: this.getRegion(),",
+        "to": "region: \"us-east-1\",",
+        "base_files": [
+          "test/providers/bedrock/agents.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/agents.test.ts"
+        ]
+      },
+      {
+        "name": "Always initialize SageMaker in the default region",
+        "file": "src/providers/sagemaker.ts",
+        "from": "const runtime = new SageMakerRuntimeClient({\n          region: runtimeRegion,",
+        "to": "const runtime = new SageMakerRuntimeClient({\n          region: \"us-east-1\",",
+        "base_files": [
+          "test/providers/sagemaker.test.ts"
+        ],
+        "head_files": [
+          "test/providers/sagemaker.test.ts"
+        ]
+      }
+    ]
+  },
+  "12934": {
+    "base": "48f3df7e4a8d5b72d541677b4a9759216620538c",
+    "head": "8e9deff32851e1d1058e48dda010f5b020f759d3",
+    "probes": [
+      {
+        "name": "Drop the assistant turn following a Claude image on Bedrock",
+        "file": "src/providers/bedrock/index.ts",
+        "from": "let systemPrompt = system;\n      // NOTE: Claude",
+        "to": "let systemPrompt = system;\n      if (JSON.stringify(messages).includes('\"type\":\"image\"') && messages.at(-1)?.role === \"assistant\") messages.pop();\n      // NOTE: Claude",
+        "base_files": [
+          "test/providers/bedrock/index.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/index.test.ts"
+        ]
+      }
+    ]
+  },
+  "12935": {
+    "base": "438dedd7fda55f937d3bb1e3e910697255af9399",
+    "head": "b11717de004f0a531853f8c159cfeb0fa69cf072",
+    "probes": [
+      {
+        "name": "Record the provider\u2019s static max_tokens instead of Vertex\u2019s resolved value",
+        "file": "src/providers/google/vertex.ts",
+        "from": "requestedSampling?.max_tokens ?? (this.config.maxOutputTokens || this.config.max_tokens)",
+        "to": "this.config.maxOutputTokens || this.config.max_tokens",
+        "base_files": [
+          "test/providers/google/vertex.test.ts"
+        ],
+        "head_files": [
+          "test/providers/google/vertex.test.ts"
+        ]
+      }
+    ]
+  },
+  "12942": {
+    "base": "80a8ccfb58492cf32841f76a2d0ff60dd0b6051e",
+    "head": "7081601d00e0d08e78c37440fa87a7fe6913ba9a",
+    "probes": [
+      {
+        "name": "Omit the category from a Claude refusal without an explanation",
+        "file": "src/providers/anthropic/util.ts",
+        "from": "if (details?.category) {",
+        "to": "if (details?.category && details.explanation) {",
+        "base_files": [
+          "test/providers/anthropic/messages.test.ts",
+          "test/providers/anthropic/util.test.ts"
+        ],
+        "head_files": [
+          "test/providers/anthropic/messages.test.ts"
+        ]
+      }
+    ]
+  },
+  "12948": {
+    "base": "67bafc486aaaf4d4aadacd0e036a1d3e598163c7",
+    "head": "b8b514848564accdf484a1f694f96446a8b0ebd6",
+    "probes": [
+      {
+        "name": "Drop the legacy token cap on Bedrock reasoning profiles",
+        "file": "src/providers/bedrock/runtimeOpenai.ts",
+        "from": "result.body.max_completion_tokens = cap;",
+        "to": "delete result.body.max_completion_tokens;",
+        "base_files": [
+          "test/providers/bedrock/runtimeOpenai.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/runtimeOpenai.test.ts"
+        ]
+      },
+      {
+        "name": "Skip model validation for the final Bedrock chat request",
+        "file": "src/providers/bedrock/runtimeOpenai.ts",
+        "from": "const modelError = getBedrockRuntimeModelError('runtime-chat', result.body.model);",
+        "to": "const modelError = undefined;",
+        "base_files": [
+          "test/providers/bedrock/runtimeOpenai.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/runtimeOpenai.test.ts"
+        ]
+      }
+    ]
+  },
+  "12950": {
+    "base": "3d82d88a30541230582908b03e8adee1b64eb439",
+    "head": "98dcbf63476d01c5838a8e6d2cfab07489b45dae",
+    "probes": [
+      {
+        "name": "Disable cache reuse because Claude has a suppressed header",
+        "file": "src/providers/cloudflare-gateway.ts",
+        "from": "protected override hasCustomHeaders(): boolean {\n    return false;",
+        "to": "protected override hasCustomHeaders(): boolean {\n    return true;",
+        "base_files": [
+          "test/providers/cloudflare-gateway.test.ts"
+        ],
+        "head_files": [
+          "test/providers/cloudflare-gateway.test.ts"
+        ]
+      },
+      {
+        "name": "Keep scoped custom headers when building the isolated Claude gateway client",
+        "file": "src/providers/anthropic/generic.ts",
+        "from": "const suppressedEnvHeaders = getAnthropicEnvHeaderSuppressions(env);",
+        "to": "const suppressedEnvHeaders = getAnthropicEnvHeaderSuppressions();",
+        "base_files": [
+          "test/providers/cloudflare-gateway.test.ts"
+        ],
+        "head_files": [
+          "test/providers/cloudflare-gateway.test.ts"
+        ]
+      }
+    ]
+  },
+  "12952": {
+    "base": "b8b514848564accdf484a1f694f96446a8b0ebd6",
+    "head": "b937a439db0abb2e8ac1d1a4b06565c82d4ca451",
+    "probes": [
+      {
+        "name": "Let a partial terminal usage report overwrite a complete one",
+        "file": "src/providers/bedrock/chatStream.ts",
+        "from": "if (!latest || (!latest.complete && getReportedChatUsage(result.usage))) {",
+        "to": "if (!latest) {",
+        "base_files": [],
+        "head_files": [
+          "test/providers/bedrock/runtimeOpenai.test.ts"
+        ]
+      }
+    ]
+  },
+  "13000": {
+    "base": "67bafc486aaaf4d4aadacd0e036a1d3e598163c7",
+    "head": "3c91aeb7d843e45d9a139daf47b0726db12d7dd6",
+    "probes": [
+      {
+        "name": "Nest the system blocks in Nova requests",
+        "file": "src/providers/bedrock/index.ts",
+        "from": "aGenerationOptions,\n      prompt: string,\n      _stop?: string[],\n      _modelName?: string,\n    ) => {\n      const { system: systemPrompt, extractedMessages: messages } = novaParseMessages(prompt);",
+        "to": "aGenerationOptions,\n      prompt: string,\n      _stop?: string[],\n      _modelName?: string,\n    ) => {\n      const { system, extractedMessages: messages } = novaParseMessages(prompt); const systemPrompt = system ? [{ text: system }] : undefined;",
+        "base_files": [],
+        "head_files": [
+          "test/providers/bedrock/novaSystem.test.ts"
+        ]
+      },
+      {
+        "name": "Nest the system blocks in Nova 2 requests",
+        "file": "src/providers/bedrock/index.ts",
+        "from": "2GenerationOptions,\n      prompt: string,\n      _stop?: string[],\n      _modelName?: string,\n    ) => {\n      const { system: systemPrompt, extractedMessages: messages } = novaParseMessages(prompt);",
+        "to": "2GenerationOptions,\n      prompt: string,\n      _stop?: string[],\n      _modelName?: string,\n    ) => {\n      const { system, extractedMessages: messages } = novaParseMessages(prompt); const systemPrompt = system ? [{ text: system }] : undefined;",
+        "base_files": [],
+        "head_files": [
+          "test/providers/bedrock/novaSystem.test.ts"
+        ]
+      }
+    ]
+  }
+}
