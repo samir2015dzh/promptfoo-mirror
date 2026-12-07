@@ -1,0 +1,114 @@
+{
+  "12896": {
+    "base": "50033ec6f8483da0cd8c9da7f5b5e968e4ba60bf",
+    "head": "bc636553085eaf5f6526af9039f3442ee547b8fa",
+    "probes": [
+      {
+        "name": "Set the AI Studio key header to a placeholder",
+        "file": "src/providers/google/ai.studio.ts",
+        "from": "headers['x-goog-api-key'] = apiKey;",
+        "to": "headers['x-goog-api-key'] = 'placeholder';",
+        "head_files": [
+          "test/providers/google/factory.test.ts",
+          "test/providers/google/ai.studio.test.ts"
+        ],
+        "base_files": [
+          "test/providers/google/factory.test.ts",
+          "test/providers/google/ai.studio.test.ts"
+        ]
+      },
+      {
+        "name": "Resolve the environment project before the configured project",
+        "file": "src/providers/google/auth.ts",
+        "from": "const configuredProjectId = config.projectId || project?.value",
+        "to": "const configuredProjectId = project?.value || config.projectId",
+        "head_files": [
+          "test/providers/google/auth.test.ts",
+          "test/providers/google/vertex.test.ts"
+        ],
+        "base_files": [
+          "test/providers/google/auth.test.ts",
+          "test/providers/google/vertex.test.ts"
+        ]
+      },
+      {
+        "name": "Hard-code 1 ms on the Vertex OAuth request",
+        "file": "src/providers/google/vertex.ts",
+        "from": "headers: requestHeaders,\n            timeout: getRequestTimeoutMs(),",
+        "to": "headers: requestHeaders,\n            timeout: 1,",
+        "head_files": [
+          "test/providers/google/vertex.test.ts"
+        ],
+        "base_files": [
+          "test/providers/google/vertex.test.ts"
+        ]
+      },
+      {
+        "name": "Hard-code 1 ms on Imagen requests",
+        "file": "src/providers/google/image.ts",
+        "from": "timeout: getRequestTimeoutMs()",
+        "to": "timeout: 1",
+        "head_files": [
+          "test/providers/google/image.test.ts"
+        ],
+        "base_files": [
+          "test/providers/google/image.test.ts"
+        ]
+      },
+      {
+        "name": "Charge the fresh input rate for cached audio",
+        "file": "src/providers/google/util.ts",
+        "from": "cachedAudioTokens * cachedAudioInputCost +",
+        "to": "cachedAudioTokens * audioInputCost +",
+        "head_files": [
+          "test/providers/google/pricing.test.ts"
+        ],
+        "base_files": [
+          "test/providers/google/util.test.ts",
+          "test/providers/google/ai.studio.test.ts",
+          "test/providers/google/vertex.test.ts"
+        ]
+      },
+      {
+        "name": "Ignore the reported service tier when pricing replies",
+        "file": "src/providers/google/util.ts",
+        "from": "    actualServiceTier ??\n      (isVertexMode ? requestedServiceTier : undefined)",
+        "to": "    (isVertexMode ? requestedServiceTier : undefined)",
+        "head_files": [
+          "test/providers/google/pricing.test.ts"
+        ],
+        "base_files": [
+          "test/providers/google/util.test.ts",
+          "test/providers/google/ai.studio.test.ts",
+          "test/providers/google/vertex.test.ts"
+        ]
+      },
+      {
+        "name": "Apply the introductory rate at the expiration instant",
+        "file": "src/providers/google/util.ts",
+        "from": "timestamp < model.introductoryPricing.expiresAt",
+        "to": "timestamp <= model.introductoryPricing.expiresAt",
+        "head_files": [
+          "test/providers/google/pricing.test.ts"
+        ],
+        "base_files": [
+          "test/providers/google/util.test.ts",
+          "test/providers/google/ai.studio.test.ts",
+          "test/providers/google/vertex.test.ts"
+        ]
+      },
+      {
+        "name": "Replace the caller\u2019s cancellation reason in Vertex embeddings",
+        "file": "src/providers/google/vertex.ts",
+        "from": "    } catch (err) {\n      abortSignal?.throwIfAborted();",
+        "to": "    } catch (err) {\n      if (abortSignal?.aborted) throw new Error('API interrupted');",
+        "head_files": [
+          "test/providers/google/vertex-embedding.test.ts"
+        ],
+        "base_files": [
+          "test/providers/google/vertex-embedding.test.ts"
+        ]
+      }
+    ]
+  }
+}

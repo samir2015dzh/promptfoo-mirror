@@ -1,0 +1,31 @@
+name: Check provider review questions
+on:
+  push:
+    branches: ['ci/provider-regressions-d4db288705']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: PRs ${{ matrix.prs }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prs: ["12896"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Check parent and PR cases
+        env:
+          PR_NUMBERS: ${{ matrix.prs }}
+        run: |
+          cp -r .review-evidence "$RUNNER_TEMP/compare"
+          python "$RUNNER_TEMP/compare/run.py" $PR_NUMBERS
