@@ -1,0 +1,80 @@
+{
+  "12934": {
+    "base": "379d7124f2e7e874b64d29e694ef714fa72e41ad",
+    "head": "18eeffe1dd40c9509c628aaa5aaca13764e81b8b",
+    "probes": [
+      {
+        "name": "Parse conversations as JSON only",
+        "file": "src/providers/anthropic/util.ts",
+        "from": "parsed = parseChatPrompt<unknown>(messages, undefined);",
+        "to": "parsed = JSON.parse(messages);",
+        "base_files": [
+          "test/providers/anthropic/yamlPrompts.test.ts"
+        ],
+        "head_files": [
+          "test/providers/anthropic/yamlPrompts.test.ts"
+        ]
+      },
+      {
+        "name": "Discard the second Nova tool use",
+        "file": "src/providers/bedrock/util.ts",
+        "from": ".filter((block) => block)\n      .join(",
+        "to": ".filter((block) => block).slice(0, 1)\n      .join(",
+        "base_files": [
+          "test/providers/bedrock/index.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/index.test.ts"
+        ]
+      },
+      {
+        "name": "Collapse the line break inside a Nova turn",
+        "file": "src/providers/bedrock/util.ts",
+        "from": "currentContent.join('\\n')",
+        "to": "currentContent.join(' ')",
+        "base_files": [
+          "test/providers/bedrock/index.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/index.test.ts"
+        ]
+      },
+      {
+        "name": "Ignore the region when constructing the Bedrock agent client",
+        "file": "src/providers/bedrock/agents.ts",
+        "from": "region: this.getRegion(),",
+        "to": "region: \"us-east-1\",",
+        "base_files": [
+          "test/providers/bedrock/agents.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/agents.test.ts"
+        ]
+      },
+      {
+        "name": "Always initialize SageMaker in the default region",
+        "file": "src/providers/sagemaker.ts",
+        "from": "const runtime = new SageMakerRuntimeClient({\n          region: runtimeRegion,",
+        "to": "const runtime = new SageMakerRuntimeClient({\n          region: \"us-east-1\",",
+        "base_files": [
+          "test/providers/sagemaker.test.ts"
+        ],
+        "head_files": [
+          "test/providers/sagemaker.test.ts"
+        ]
+      },
+      {
+        "name": "Drop the assistant turn following a Claude image on Bedrock",
+        "file": "src/providers/bedrock/index.ts",
+        "from": "let systemPrompt = system;\n      // NOTE: Claude",
+        "to": "let systemPrompt = system;\n      if (JSON.stringify(messages).includes('\"type\":\"image\"') && messages.at(-1)?.role === \"assistant\") messages.pop();\n      // NOTE: Claude",
+        "base_files": [
+          "test/providers/bedrock/index.test.ts"
+        ],
+        "head_files": [
+          "test/providers/bedrock/index.test.ts"
+        ]
+      }
+    ]
+  }
+}
