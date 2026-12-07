@@ -1,0 +1,15 @@
+name: Read Actions API budget for CI retries
+on:
+  push:
+    branches: ['ci/check-actions-budget-20261207']
+permissions:
+  contents: read
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read remaining API requests and reset time
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api rate_limit --jq .resources.core
