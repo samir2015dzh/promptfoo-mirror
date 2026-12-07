@@ -1,0 +1,46 @@
+name: Check resolution and import diagnostics for Transformers
+on:
+  push:
+    branches: ['ci/transformers-resolution-bcd1794c9c']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: ${{ matrix.location }} acceptance
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        location: [unit, installed]
+    env:
+      PROMPTFOO_DISABLE_TELEMETRY: '1'
+      PROMPTFOO_DISABLE_UPDATE: 'true'
+      PROMPTFOO_DISABLE_REMOTE_GENERATION: 'true'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.location == 'installed'
+        with:
+          name: promptfoo-platform-package
+          run-id: 47774780123
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/transformers-consumer
+      - name: Install the packed PR without the SDK
+        if: matrix.location == 'installed'
+        run: |
+          cd "$RUNNER_TEMP/transformers-consumer"
+          npm init -y
+          tarball=(./*.tgz)
+          npm install --no-fund --no-audit --omit=optional "${tarball[0]}"
+      - name: Install the unit test dependencies
+        if: matrix.location == 'unit'
+        run: npm ci --no-audit --no-fund
+      - name: Compare the unchanged fixture with isolated source changes
+        run: python .review-evidence/transformers-resolution.py "${{ matrix.location }}"
