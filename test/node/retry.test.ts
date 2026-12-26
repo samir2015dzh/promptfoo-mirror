@@ -210,6 +210,28 @@ it.each([
   },
 );
 
+it('verifies legacy inputs after beforeEach without applying the hook twice', async () => {
+  const record = await create({
+    extensions: ['if (output === "beforeEach") context.test.vars.name += "!";\nreturn context;'],
+  });
+  await seed(record, ERROR, 0, 0, { vars: { name: 'World!' } });
+  await retryCommand(record.id, flags);
+  expect(await record.getResults()).toMatchObject([{ response: { output: 'Hello World!' } }]);
+});
+
+it('accepts a report-only test from an explicit replacement plan', async () => {
+  const record = await create();
+  record.runtimeOptions = { selectedTestIndices: [null] };
+  await record.save();
+  const input = { vars: { name: 'External' } };
+  const id = await seed(record, ERROR, 0, 0, input);
+  await expect(retryCommand(record.id, flags)).rejects.toThrow('Cannot replay');
+  expect(await getErrorResultIds(record.id)).toEqual([id]);
+  const config = override({ providers: ['echo'], tests: [input] });
+  await retryCommand(record.id, { ...flags, config });
+  expect(await record.getResults()).toMatchObject([{ response: { output: 'Hello External' } }]);
+});
+
 it('uses the original range and repetition to identify the requested error', async () => {
   const record = await create({
     tests: ['hidden', 'intended', 'pending'].map((name) => ({ vars: { name } })),

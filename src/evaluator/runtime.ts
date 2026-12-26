@@ -52,9 +52,7 @@ export interface EvaluationStore<
   hasResultPersistenceFailure(result: Pick<EvaluateResult, 'promptIdx' | 'testIdx'>): boolean;
   readCompletedIndexPairs(options?: { excludeErrors?: boolean }): Promise<Set<string>>;
   /** Persisted stores can avoid reading full outputs to identify retry candidates. */
-  readErrorIndexRows?(
-    includeInput?: boolean,
-  ): Promise<
+  readErrorIndexRows?(includeInput?: boolean): Promise<
     (Pick<EvaluateResult, 'id' | 'testIdx' | 'promptIdx'> & {
       testCase?: EvaluateResult['testCase'];
       error?: string | null;
