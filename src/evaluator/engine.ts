@@ -1698,6 +1698,7 @@ async function filterCompletedResumeSteps(
   runEvalOptions: RunEvalOptions[],
   store: EvaluationStore,
   retryErrorResultIds: ReadonlySet<string>,
+  prepared: Map<string, RunEvalOptions>,
   override: boolean,
 ) {
   if (!cliState.resume || !store.persisted) {
@@ -1746,62 +1747,61 @@ async function filterCompletedResumeSteps(
     Array.isArray(config.tests) &&
     config.tests.length === 1 &&
     runEvalOptions.every((step) => step.testIdx === step.repeatIndex);
-  await prepareRetrySteps(pending, async (byPair) => {
-    for (const [index, row] of selected.entries()) {
-      if (index % 256 === 0 && pending[0]?.abortSignal) {
-        await sleep(0);
-        pending[0].abortSignal.throwIfAborted();
-      }
-      const target = byPair.get(getResultIndexKey(row));
-      if (!target) {
-        continue;
-      }
-      const planned = persistedInput(target.test);
-      const saved = mapTestProviderRefs(row.testCase, retryProvider);
-      invariant(
-        saved && typeof saved === 'object' && typeof planned === 'object',
-        'Cannot verify the recorded ERROR input. Existing errors were preserved.',
-      );
-      const source = saved.metadata?.__promptfoo;
-      const current = planned.metadata?.__promptfoo;
-      const memberKeys: string[] = [
-        ...(source?.expandedVarKeys ?? []),
-        ...(current?.expandedVarKeys ?? []),
-      ];
-      const sameMembers = memberKeys.every((key) =>
-        isDeepStrictEqual(saved.vars?.[key], planned.vars?.[key]),
-      );
-      if (
-        override &&
-        single &&
-        !completedPairs.size &&
-        sameMembers &&
-        canEditSingleInput(config, saved, planned)
-      ) {
-        continue;
-      }
-      // Only the saved config can use a source index to recognize regenerated variables.
-      const sameSource =
-        Number.isInteger(source?.sourceTestIndex) &&
-        source.sourceTestIndex === current?.sourceTestIndex &&
-        source.scenarioIndex === current?.scenarioIndex;
-      const dynamic =
-        !override &&
-        (single || sameSource) &&
-        Boolean(config.extensions?.length || planned.options?.transformVars);
-      invariant(
-        sameMembers && isDeepStrictEqual(retryInput(saved, dynamic), retryInput(planned, dynamic)),
-        'Cannot retry because the planned test differs from the recorded ERROR. Existing errors were preserved. Start a new evaluation if hooks or transforms changed the inputs.',
-      );
-      // An override can change the grading criteria for an unambiguous input.
-      if (!isDeepStrictEqual(retryGrading(saved), retryGrading(planned))) {
-        invariant(
-          ambiguous && !ambiguous.has(target.repeatGroupId ?? target.testIdx),
-          'Cannot retry because the planned test differs from the recorded ERROR in its assertions. Existing errors were preserved.',
-        );
-      }
+  const byPair = await prepareRetrySteps(pending, prepared);
+  for (const [index, row] of selected.entries()) {
+    if (index % 256 === 0 && pending[0]?.abortSignal) {
+      await sleep(0);
+      pending[0].abortSignal.throwIfAborted();
     }
-  });
+    const target = byPair.get(getResultIndexKey(row));
+    if (!target) {
+      continue;
+    }
+    const planned = persistedInput(target.test);
+    const saved = mapTestProviderRefs(row.testCase, retryProvider);
+    invariant(
+      saved && typeof saved === 'object' && typeof planned === 'object',
+      'Cannot verify the recorded ERROR input. Existing errors were preserved.',
+    );
+    const source = saved.metadata?.__promptfoo;
+    const current = planned.metadata?.__promptfoo;
+    const memberKeys: string[] = [
+      ...(source?.expandedVarKeys ?? []),
+      ...(current?.expandedVarKeys ?? []),
+    ];
+    const sameMembers = memberKeys.every((key) =>
+      isDeepStrictEqual(saved.vars?.[key], planned.vars?.[key]),
+    );
+    if (
+      override &&
+      single &&
+      !completedPairs.size &&
+      sameMembers &&
+      canEditSingleInput(config, saved, planned)
+    ) {
+      continue;
+    }
+    // Only the saved config can use a source index to recognize regenerated variables.
+    const sameSource =
+      Number.isInteger(source?.sourceTestIndex) &&
+      source.sourceTestIndex === current?.sourceTestIndex &&
+      source.scenarioIndex === current?.scenarioIndex;
+    const dynamic =
+      !override &&
+      (single || sameSource) &&
+      Boolean(config.extensions?.length || planned.options?.transformVars);
+    invariant(
+      sameMembers && isDeepStrictEqual(retryInput(saved, dynamic), retryInput(planned, dynamic)),
+      'Cannot retry because the planned test differs from the recorded ERROR. Existing errors were preserved. Start a new evaluation if hooks or transforms changed the inputs.',
+    );
+    // An override can change the grading criteria for an unambiguous input.
+    if (!isDeepStrictEqual(retryGrading(saved), retryGrading(planned))) {
+      invariant(
+        ambiguous && !ambiguous.has(target.repeatGroupId ?? target.testIdx),
+        'Cannot retry because the planned test differs from the recorded ERROR in its assertions. Existing errors were preserved.',
+      );
+    }
+  }
   return pending;
 }
 
@@ -1891,7 +1891,7 @@ async function cleanupRetryStep(step: RunEvalOptions) {
       step,
       runExtensionHook(step.testSuite?.extensions, 'afterEach', {
         test: step.test,
-        result: createStepError(step, 0, 'Retry preparation failed'),
+        result: createStepError(step, 0, 'Retry interrupted before the result was processed'),
       }),
     );
   } catch (error) {
@@ -1901,48 +1901,37 @@ async function cleanupRetryStep(step: RunEvalOptions) {
 
 // Persisted results already include beforeEach mutations. Apply hooks once
 // to every pending step before comparing inputs or calling any providers.
-async function prepareRetrySteps(
-  steps: RunEvalOptions[],
-  validate: (byPair: Map<string, RunEvalOptions>) => Promise<void>,
-) {
+async function prepareRetrySteps(steps: RunEvalOptions[], prepared: Map<string, RunEvalOptions>) {
   const byPair = new Map<string, RunEvalOptions>();
-  const prepared: RunEvalOptions[] = [];
   const providers = buildConfiguredProviderMap(steps[0]?.testSuite?.providers ?? []);
-  try {
-    for (const step of steps) {
-      step.abortSignal?.throwIfAborted();
-      if (step.testSuite?.extensions?.length) {
-        const original = step.test;
-        const hook = withCacheNamespace(
-          getRepeatCacheNamespace(step.repeatIndex, step.evaluateOptions),
-          () => applyBeforeEach(step),
-        );
-        try {
-          await waitForRetryHook(step, hook);
-          // An extension scoped to afterEach alone never prepared this row.
-          if (step.test !== original) {
-            prepared.push(step);
-          }
-        } catch (error) {
-          // A timeout stops waiting, but an in-process hook can still finish later.
-          void hook.then(
-            () => cleanupRetryStep(step),
-            () => {},
-          );
-          throw error;
+  for (const step of steps) {
+    step.abortSignal?.throwIfAborted();
+    if (step.testSuite?.extensions?.length) {
+      const original = step.test;
+      const hook = withCacheNamespace(
+        getRepeatCacheNamespace(step.repeatIndex, step.evaluateOptions),
+        () => applyBeforeEach(step),
+      );
+      try {
+        await waitForRetryHook(step, hook);
+        // An extension scoped to afterEach alone never prepared this row.
+        if (step.test !== original) {
+          prepared.set(getResultIndexKey(step), step);
         }
+      } catch (error) {
+        // A timeout stops waiting, but an in-process hook can still finish later.
+        void hook.then(
+          () => cleanupRetryStep(step),
+          () => {},
+        );
+        throw error;
       }
-      byPair.set(getResultIndexKey(step), step);
-      step.abortSignal?.throwIfAborted();
-      resolveRuntimeGradingProviderReferences(step.test, providers);
     }
-    await validate(byPair);
-  } catch (error) {
-    for (const step of prepared) {
-      await cleanupRetryStep(step);
-    }
-    throw error;
+    byPair.set(getResultIndexKey(step), step);
+    step.abortSignal?.throwIfAborted();
+    resolveRuntimeGradingProviderReferences(step.test, providers);
   }
+  return byPair;
 }
 
 async function applyBeforeEach(step: RunEvalOptions) {
@@ -2288,6 +2277,7 @@ class Evaluator<TEvaluation extends EvaluationRecord, TResult extends Evaluation
   rateLimitRegistry: RateLimitRegistry | undefined;
   private readonly comparisonProviders = new Map<string, ComparisonProviders>();
   private readonly currentResultKeys = new Set<string>();
+  private readonly preparedRetrySteps = new Map<string, RunEvalOptions>();
   private readonly retryErrorResultIds = new Set(
     cliState.retryMode ? cliState._retryErrorResultIds : [],
   );
@@ -2643,6 +2633,7 @@ class Evaluator<TEvaluation extends EvaluationRecord, TResult extends Evaluation
         try {
           const originalMetadata = row.metadata;
           const originalResponseMetadata = row.response?.metadata;
+          this.preparedRetrySteps.delete(getResultIndexKey(evalStep));
           const afterEachOut = await runExtensionHook(context.testSuite.extensions, 'afterEach', {
             test: evalStep.test,
             result: {
@@ -4132,6 +4123,7 @@ class Evaluator<TEvaluation extends EvaluationRecord, TResult extends Evaluation
       runEvalOptions,
       this.store,
       this.retryErrorResultIds,
+      this.preparedRetrySteps,
       options.restorePromptColumns === false,
     );
 
@@ -4435,6 +4427,12 @@ class Evaluator<TEvaluation extends EvaluationRecord, TResult extends Evaluation
       const writerCloseErrors = writerCloseResults.flatMap((result) =>
         result.status === 'rejected' ? [result.reason] : [],
       );
+
+      // Preparation can fail or execution can stop before reaching later rows.
+      for (const step of this.preparedRetrySteps.values()) {
+        await cleanupRetryStep(step);
+      }
+      this.preparedRetrySteps.clear();
 
       let cleanupError: unknown;
       try {

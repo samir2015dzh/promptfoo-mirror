@@ -1,9 +1,10 @@
 import chalk from 'chalk';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import cliState from '../cliState';
 import { getDb } from '../database/index';
 import { evalResultsTable } from '../database/tables';
 import { evaluate } from '../evaluator';
+import { getResultIndexKey } from '../evaluator/resultIndex';
 import logger from '../logger';
 import Eval from '../models/eval';
 import { notifyEvaluationChanged } from '../models/evalMutation';
@@ -139,15 +140,24 @@ export async function deleteErrorResults(resultIds: string[], retried?: Eval): P
   }
 
   const db = await getDb();
-  if (retried?.resultPersistenceFailed) {
-    const { id, testIdx, promptIdx } = evalResultsTable;
-    const previous = await db
+  if (retried) {
+    // An interrupted evaluation can return normally without visiting every
+    // selected pair. Delete an original only if another row actually committed.
+    const selected = new Set(resultIds);
+    const { id, testIdx, promptIdx, evalId } = evalResultsTable;
+    const rows = await db
       .select({ id, testIdx, promptIdx })
       .from(evalResultsTable)
-      .where(inArray(id, resultIds))
+      .where(eq(evalId, retried.id))
       .all();
-    resultIds = previous
-      .filter((row) => !retried.hasResultPersistenceFailure(row))
+    const replaced = new Set(rows.filter((row) => !selected.has(row.id)).map(getResultIndexKey));
+    resultIds = rows
+      .filter(
+        (row) =>
+          selected.has(row.id) &&
+          replaced.has(getResultIndexKey(row)) &&
+          !retried.hasResultPersistenceFailure(row),
+      )
       .map((row) => row.id);
     if (!resultIds.length) {
       return;
@@ -385,7 +395,7 @@ async function retryWithConfig(
 
     let errorRowsDeleted = false;
     try {
-      await deleteErrorResults(errorResultIds);
+      await deleteErrorResults(errorResultIds, retriedEval);
       errorRowsDeleted = true;
       await recalculatePromptMetrics(retriedEval);
     } catch (cleanupError) {

@@ -359,21 +359,40 @@ it('isolates beforeEach mutations across serial prompt columns', async () => {
   }
 });
 
-it('cleans up prepared sessions without replacing errors when validation fails', async () => {
+it.each(['validation', 'execution'])('closes prepared sessions on %s failure', async (stage) => {
   const hook = path.join(directory, 'session.cjs');
   writeFileSync(
     hook,
     `module.exports = (event, ctx) => {
-    if (event === 'beforeEach') ctx.test.vars.sessionId = 'session';
-    if (event === 'afterEach') require('node:fs').writeFileSync(__dirname + '/closed', ctx.test.vars.sessionId);
+    if (event === 'beforeEach') ctx.test.vars.sessionId = ctx.test.vars.name;
+    if (event === 'afterEach') require('node:fs').appendFileSync(__dirname + '/closed', ctx.test.vars.sessionId);
     return ctx;
   }`,
   );
-  const record = await create({ extensions: ['file://' + hook] });
-  const id = await seed(record, ERROR, 0, 0, { ...testCase, threshold: 1 });
-  await expect(retryCommand(record.id, flags)).rejects.toThrow(/planned test differs/);
-  expect(readFileSync(path.join(directory, 'closed'), 'utf8')).toBe('session');
-  expect(await getErrorResultIds(record.id)).toEqual([id]);
+  const second = { vars: { name: 'second' } };
+  const record = await create({ extensions: ['file://' + hook], tests: [testCase, second] });
+  await seed(
+    record,
+    ERROR,
+    0,
+    0,
+    stage === 'validation' ? { ...testCase, threshold: 1 } : testCase,
+  );
+  const skipped = await seed(record, ERROR, 1, 0, second);
+  const target = vi.spyOn(EchoProvider.prototype, 'callApi').mockResolvedValue({
+    error: 'Unauthorized',
+    metadata: { http: { status: 401, statusText: 'Unauthorized' } },
+  });
+  const retry = retryCommand(record.id, { ...flags, maxConcurrency: 1 });
+  if (stage === 'validation') {
+    await expect(retry).rejects.toThrow(/planned test differs/);
+    expect(target).not.toHaveBeenCalled();
+  } else {
+    await retry;
+    expect(target).toHaveBeenCalledTimes(1);
+  }
+  expect(readFileSync(path.join(directory, 'closed'), 'utf8')).toBe('Worldsecond');
+  expect(await getErrorResultIds(record.id)).toContain(skipped);
 });
 
 it('ignores the scheduling delay initialized on a shared target and grader', async () => {
@@ -877,6 +896,7 @@ it('keeps the old error for a failed replacement when deleting a batch', async (
   const ids = [];
   for (let testIdx = 0; testIdx < 5; testIdx++) {
     ids.push(await seed(record, ERROR, testIdx));
+    await seed(record, NONE, testIdx);
   }
   record.recordResultPersistenceFailure(createEvaluateResult({ testIdx: 2, promptIdx: 0 }));
   await deleteErrorResults(ids, record);
