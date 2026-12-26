@@ -4,11 +4,10 @@ import cliState from '../cliState';
 import { getDb } from '../database/index';
 import { evalResultsTable } from '../database/tables';
 import { evaluate } from '../evaluator';
-import { getResultIndexKey } from '../evaluator/resultIndex';
 import logger from '../logger';
 import Eval from '../models/eval';
 import { notifyEvaluationChanged } from '../models/evalMutation';
-import EvalResult from '../models/evalResult';
+import EvalResult, { getResultIndexKey } from '../models/evalResult';
 import { createShareableUrl, isSharingEnabled } from '../share';
 import { ConfigResolutionError, resolveConfigs } from '../util/config/load';
 import {
