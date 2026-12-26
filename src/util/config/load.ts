@@ -56,6 +56,7 @@ import {
 } from '../eval/filterProviders';
 import { type FilterOptions, filterTests } from '../eval/filterTests';
 import { promptfooCommand } from '../promptfooCommand';
+import { providerToIdentifier } from '../provider';
 import { preserveTracingCredentialReferences } from '../sanitizer';
 import {
   isRemoteTestsReference,
@@ -1062,16 +1063,16 @@ function restoreTestSelection(tests: TestCase[], saved: TestCase[]) {
 // index. Preserve all tests and apply the selected rows and sessions later.
 function preserveHookInputs(scenario: Scenario, selected: TestCase[]) {
   const tests: TestCase[] = scenario.tests ?? [{}];
-  const rows: Record<number, TestCase['vars']>[] = tests.map(() => ({}));
+  const rows = tests.map(() => new Map<number, TestCase['vars']>());
   for (const test of selected) {
     const { sourceTestIndex, scenarioIndex } = test.metadata?.__promptfoo;
-    rows[sourceTestIndex][scenarioIndex] = extractRuntimeVars(test.vars) ?? {};
+    rows[sourceTestIndex].set(scenarioIndex, extractRuntimeVars(test.vars) ?? {});
   }
   return tests.map((test, i) => ({
     ...test,
     metadata: {
       ...test.metadata,
-      __promptfoo: { ...test.metadata?.__promptfoo, scenarioRows: rows[i] },
+      __promptfoo: { ...test.metadata?.__promptfoo, scenarioRows: Object.fromEntries(rows[i]) },
     },
   }));
 }
@@ -1385,6 +1386,25 @@ async function resolveLoadedConfig(
     return isApiProvider(test.provider) ? { ...test, provider: undefined } : test;
   }
 
+  // Point to the authored inputs when a hook, transform or provider alias
+  // can make the saved result differ from the original declaration.
+  function markSources(tests: TestCase[], authored: TestCase[], scenario?: Scenario) {
+    const inherited =
+      config.extensions?.length ||
+      parsedDefaultTest?.options?.transformVars ||
+      scenario?.config.some((data) => data.options?.transformVars);
+    tests.forEach((test, i) => {
+      if (
+        inherited ||
+        test.options?.transformVars ||
+        (isApiProvider(test.provider) &&
+          providerToIdentifier(test.provider) !== providerToIdentifier(authored[i].provider))
+      ) {
+        markSourceTest(test, i);
+      }
+    });
+  }
+
   let parsedScenarios: Scenario[] | undefined;
   const resultFilters = getResultFilters(cmdObj);
   const selection = cmdObj.testSelection;
@@ -1509,14 +1529,7 @@ async function resolveLoadedConfig(
             : readTest(test, basePath, false, runtimeEnv);
         }),
       );
-      if (
-        config.extensions?.length ||
-        parsedDefaultTest?.options?.transformVars ||
-        scenario.config.some((data) => data.options?.transformVars) ||
-        scenario.tests.some((test) => test.provider || test.options?.transformVars)
-      ) {
-        scenario.tests.forEach(markSourceTest);
-      }
+      markSources(scenario.tests, filteredTests, scenario);
     }
   }
 
@@ -1525,18 +1538,7 @@ async function resolveLoadedConfig(
     testConfigs.map((test) => readTest(test, basePath, false, runtimeEnv)),
   );
 
-  // A transform or extension can replace every variable. Keep a pointer into the
-  // saved config so a rerun can recover the authored input without executing it.
-  for (const [sourceTestIndex, test] of parsedTests.entries()) {
-    if (
-      config.extensions?.length ||
-      test.provider ||
-      test.options?.transformVars ||
-      parsedDefaultTest?.options?.transformVars
-    ) {
-      markSourceTest(test, sourceTestIndex);
-    }
-  }
+  markSources(parsedTests, testConfigs);
 
   if (parsedPrompts.length === 0) {
     const message =
