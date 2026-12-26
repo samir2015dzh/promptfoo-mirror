@@ -55,8 +55,10 @@ export interface EvaluationStore<
   readErrorIndexRows?(
     includeInput?: boolean,
   ): Promise<
-    (Pick<EvaluateResult, 'id' | 'testIdx' | 'promptIdx'> &
-      Partial<Pick<EvaluateResult, 'testCase'>>)[]
+    (Pick<EvaluateResult, 'id' | 'testIdx' | 'promptIdx'> & {
+      testCase?: EvaluateResult['testCase'];
+      error?: string | null;
+    })[]
   >;
   readFailedResultsByTestIdx(testIdx: number): Promise<TResult[]>;
   readResults(): Promise<Array<TResult | EvaluateResult>>;

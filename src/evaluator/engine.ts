@@ -1819,6 +1819,8 @@ function retryProviderIdentity(provider: unknown): unknown {
   return providerToIdentifier(provider as AtomicTestCase['provider']) ?? provider;
 }
 
+const STEP_TIMEOUT_PREFIX = 'Evaluation timed out after ';
+
 function retryInput(test: AtomicTestCase, saved = test) {
   // Column selectors have already been applied. Legacy rows may omit them.
   const { prompts: _prompts, providers: _providers, ...input } = test;
@@ -1902,6 +1904,10 @@ async function filterCompletedResumeSteps(
         // Use the same redactions as persistence and compare after transforms
         // and variable expansion, before dispatching any replacement calls.
         const testCase = { ...test };
+        // addEvalStepTimeoutResult deliberately omits the test provider.
+        if (row.error?.startsWith(STEP_TIMEOUT_PREFIX) && row.testCase?.provider === undefined) {
+          delete testCase.provider;
+        }
         resolveRuntimeGradingProviderReferences(testCase, replayProviders);
         const planned = sanitizeForDbWithSecrets(
           serializeResultProviderRefs({ testCase }).testCase,
@@ -2102,7 +2108,7 @@ function createEvalStepTimeoutResult(
       config: evalStep.prompt.config,
     },
     vars: evalStep.test.vars || {},
-    error: `Evaluation timed out after ${timeoutMs}ms: ${String(error)}`,
+    error: `${STEP_TIMEOUT_PREFIX}${timeoutMs}ms: ${String(error)}`,
     success: false,
     failureReason: ResultFailureReason.ERROR,
     score: 0,
@@ -2752,7 +2758,7 @@ class Evaluator<TEvaluation extends EvaluationRecord, TResult extends Evaluation
           timeoutId = setTimeout(() => {
             completedWork.deadlineReached = true;
             abortController.abort();
-            reject(new Error(`Evaluation timed out after ${timeoutMs}ms`));
+            reject(new Error(`${STEP_TIMEOUT_PREFIX}${timeoutMs}ms`));
           }, timeoutMs);
         }),
       ]);

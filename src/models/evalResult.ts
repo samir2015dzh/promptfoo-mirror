@@ -237,9 +237,9 @@ export default class EvalResult {
   /** Read only indices for cleanup, or also the saved inputs for replay validation. */
   static async getErrorIndexRows(evalId: string, includeInput = false) {
     const db = await getDb();
-    const { id, testIdx, promptIdx, testCase } = evalResultsTable;
+    const { id, testIdx, promptIdx, testCase, error } = evalResultsTable;
     return db
-      .select({ id, testIdx, promptIdx, ...(includeInput && { testCase }) })
+      .select({ id, testIdx, promptIdx, ...(includeInput && { testCase, error }) })
       .from(evalResultsTable)
       .where(
         and(

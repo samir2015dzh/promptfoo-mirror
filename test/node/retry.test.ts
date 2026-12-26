@@ -88,6 +88,7 @@ async function seed(
   testIdx = 0,
   promptIdx = 0,
   input: AtomicTestCase = testCase,
+  error?: string,
 ) {
   const row = await EvalResult.createFromEvaluateResult(
     record.id,
@@ -95,6 +96,7 @@ async function seed(
       provider: { id: 'echo' },
       prompt: record.prompts[promptIdx] ?? prompt,
       testCase: input,
+      error,
       testIdx,
       promptIdx,
       success: reason === NONE,
@@ -188,6 +190,25 @@ it('reports missing evaluations and skips config loading if only assertions fail
     { failureReason: ASSERT, response: { output: 'old output' } },
   ]);
 });
+
+it.each([
+  ['Evaluation timed out after 20ms: aborted', testCase, true],
+  ['Evaluation timed out after 20ms: aborted', { vars: { name: 'Changed' } }, false],
+  ['Provider request timed out', testCase, false],
+] as const)(
+  'validates a legacy error with an omitted test provider (%s, %j)',
+  async (error, input, matches) => {
+    const record = await create({ defaultTest: { provider: 'echo' } });
+    const id = await seed(record, ERROR, 0, 0, input, error);
+    if (matches) {
+      await retryCommand(record.id, flags);
+      expect(await record.getResults()).toMatchObject([{ success: true }]);
+    } else {
+      await expect(retryCommand(record.id, flags)).rejects.toThrow('saved test input');
+      expect(await getErrorResultIds(record.id)).toEqual([id]);
+    }
+  },
+);
 
 it('uses the original range and repetition to identify the requested error', async () => {
   const record = await create({
