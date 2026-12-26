@@ -88,6 +88,7 @@ async function seed(
   testIdx = 0,
   promptIdx = 0,
   input: AtomicTestCase = testCase,
+  error?: string,
 ) {
   const row = await EvalResult.createFromEvaluateResult(
     record.id,
@@ -95,6 +96,7 @@ async function seed(
       provider: { id: 'echo' },
       prompt: record.prompts[promptIdx] ?? prompt,
       testCase: input,
+      error,
       testIdx,
       promptIdx,
       success: reason === NONE,
@@ -187,6 +189,47 @@ it('reports missing evaluations and skips config loading if only assertions fail
   expect(await result.getResults()).toMatchObject([
     { failureReason: ASSERT, response: { output: 'old output' } },
   ]);
+});
+
+it.each([
+  ['Evaluation timed out after 20ms: aborted', testCase, true],
+  ['Evaluation timed out after 20ms: aborted', { vars: { name: 'Changed' } }, false],
+  ['Provider request timed out', testCase, false],
+] as const)(
+  'validates a legacy error with an omitted test provider (%s, %j)',
+  async (error, input, matches) => {
+    const record = await create({ defaultTest: { provider: 'echo' } });
+    const id = await seed(record, ERROR, 0, 0, input, error);
+    if (matches) {
+      await retryCommand(record.id, flags);
+      expect(await record.getResults()).toMatchObject([{ success: true }]);
+    } else {
+      await expect(retryCommand(record.id, flags)).rejects.toThrow('saved test input');
+      expect(await getErrorResultIds(record.id)).toEqual([id]);
+    }
+  },
+);
+
+it('verifies legacy inputs after beforeEach without applying the hook twice', async () => {
+  const record = await create({
+    extensions: ['if (output === "beforeEach") context.test.vars.name += "!";\nreturn context;'],
+  });
+  await seed(record, ERROR, 0, 0, { vars: { name: 'World!' } });
+  await retryCommand(record.id, flags);
+  expect(await record.getResults()).toMatchObject([{ response: { output: 'Hello World!' } }]);
+});
+
+it('accepts a report-only test from an explicit replacement plan', async () => {
+  const record = await create();
+  record.runtimeOptions = { selectedTestIndices: [null] };
+  await record.save();
+  const input = { vars: { name: 'External' } };
+  const id = await seed(record, ERROR, 0, 0, input);
+  await expect(retryCommand(record.id, flags)).rejects.toThrow('Cannot replay');
+  expect(await getErrorResultIds(record.id)).toEqual([id]);
+  const config = override({ providers: ['echo'], tests: [input] });
+  await retryCommand(record.id, { ...flags, config });
+  expect(await record.getResults()).toMatchObject([{ response: { output: 'Hello External' } }]);
 });
 
 it('uses the original range and repetition to identify the requested error', async () => {

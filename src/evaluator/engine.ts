@@ -1819,6 +1819,17 @@ function retryProviderIdentity(provider: unknown): unknown {
   return providerToIdentifier(provider as AtomicTestCase['provider']) ?? provider;
 }
 
+// Timeout handling copies steps by spread. Keep the hook marker on the step,
+// outside the test input that is compared and persisted.
+const preparedRetry = Symbol('preparedRetry');
+
+async function applyBeforeEach(step: RunEvalOptions, extensions: TestSuite['extensions']) {
+  const { test } = await runExtensionHook(extensions, 'beforeEach', { test: step.test });
+  step.test = test;
+}
+
+const STEP_TIMEOUT_PREFIX = 'Evaluation timed out after ';
+
 function retryInput(test: AtomicTestCase, saved = test) {
   // Column selectors have already been applied. Legacy rows may omit them.
   const { prompts: _prompts, providers: _providers, ...input } = test;
@@ -1893,6 +1904,12 @@ async function filterCompletedResumeSteps(
       'Cannot retry because the evaluation plan excludes recorded ERROR results. Existing errors were preserved.',
     );
     if (verifyInput) {
+      for (const step of pending) {
+        if (step.testSuite?.extensions?.length) {
+          await applyBeforeEach(step, step.testSuite.extensions);
+          Object.assign(step, { [preparedRetry]: true });
+        }
+      }
       const pendingTests = new Map(pending.map((step) => [getResultIndexKey(step), step.test]));
       for (const row of errorRows) {
         const test = pendingTests.get(getResultIndexKey(row));
@@ -1902,6 +1919,10 @@ async function filterCompletedResumeSteps(
         // Use the same redactions as persistence and compare after transforms
         // and variable expansion, before dispatching any replacement calls.
         const testCase = { ...test };
+        // addEvalStepTimeoutResult deliberately omits the test provider.
+        if (row.error?.startsWith(STEP_TIMEOUT_PREFIX) && row.testCase?.provider === undefined) {
+          delete testCase.provider;
+        }
         resolveRuntimeGradingProviderReferences(testCase, replayProviders);
         const planned = sanitizeForDbWithSecrets(
           serializeResultProviderRefs({ testCase }).testCase,
@@ -2102,7 +2123,7 @@ function createEvalStepTimeoutResult(
       config: evalStep.prompt.config,
     },
     vars: evalStep.test.vars || {},
-    error: `Evaluation timed out after ${timeoutMs}ms: ${String(error)}`,
+    error: `${STEP_TIMEOUT_PREFIX}${timeoutMs}ms: ${String(error)}`,
     success: false,
     failureReason: ResultFailureReason.ERROR,
     score: 0,
@@ -2548,10 +2569,9 @@ class Evaluator<TEvaluation extends EvaluationRecord, TResult extends Evaluation
       testSuite: TestSuite;
     },
   ) {
-    const beforeEachOut = await runExtensionHook(testSuite.extensions, 'beforeEach', {
-      test: evalStep.test,
-    });
-    evalStep.test = beforeEachOut.test;
+    if (!(preparedRetry in evalStep)) {
+      await applyBeforeEach(evalStep, testSuite.extensions);
+    }
     // Resolve graders after the hook: Python hooks get the test as JSON, which strips
     // provider instances down to plain objects.
     resolveRuntimeGradingProviderReferences(
@@ -2752,7 +2772,7 @@ class Evaluator<TEvaluation extends EvaluationRecord, TResult extends Evaluation
           timeoutId = setTimeout(() => {
             completedWork.deadlineReached = true;
             abortController.abort();
-            reject(new Error(`Evaluation timed out after ${timeoutMs}ms`));
+            reject(new Error(`${STEP_TIMEOUT_PREFIX}${timeoutMs}ms`));
           }, timeoutMs);
         }),
       ]);

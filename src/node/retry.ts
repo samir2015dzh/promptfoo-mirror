@@ -79,7 +79,13 @@ export async function resolveReplayConfigs(
         {},
       )
     : await resolveConfigs(providerFilterOptions, replayConfig);
-  await restoreTestSelection(configs.testSuite, originalEval.runtimeOptions);
+  // A report-only selection has no source indices to replay. An explicit
+  // replacement supplies the ordered plan, still checked against recorded pairs.
+  if (configPath && originalEval.runtimeOptions?.selectedTestIndices?.includes(null)) {
+    configs.testSuite.scenarios ??= []; // Do not synthesize a test for an empty replacement.
+  } else {
+    await restoreTestSelection(configs.testSuite, originalEval.runtimeOptions);
+  }
 
   // The original run filtered twice: raw configs in resolveConfigs, then instantiated
   // providers by live id()/label in doEval. Replay both stages so the retried provider
