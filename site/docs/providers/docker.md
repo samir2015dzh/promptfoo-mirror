@@ -76,7 +76,7 @@ Supported environment variables:
 - `DOCKER_MODEL_RUNNER_BASE_URL` - (optional) protocol, host name, and port. Defaults to `http://localhost:12434`; a trailing slash is optional. Set to `http://model-runner.docker.internal` when running within a container.
 - `DOCKER_MODEL_RUNNER_API_KEY` - (optional) api key that is passed as the Bearer token in the Authorization Header when calling the API. Defaults to `dmr` to satisfy OpenAI API validation (not used by Docker Model Runner).
 
-The selected base URL receives the prompt and configured runner bearer token. Changing it can route both to another host; the shared adapter may also forward `OPENAI_ORGANIZATION`, so unset that variable unless deliberately intended. Promptfoo consumes a complete JSON response and does not expose streaming through this adapter. Standard OpenAI-compatible parameters include:
+The selected base URL receives the prompt and configured runner bearer token. Changing it can route both to another host. Promptfoo consumes a complete JSON response and does not expose streaming through this adapter. Standard OpenAI-compatible parameters include:
 
 | Parameter           | Description                                  |
 | ------------------- | -------------------------------------------- |

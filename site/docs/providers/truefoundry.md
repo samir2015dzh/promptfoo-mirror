@@ -23,8 +23,6 @@ providers:
     config:
       loggingConfig:
         enabled: false
-      headers:
-        OpenAI-Organization: ''
 tests:
   - assert:
       - type: javascript
@@ -49,7 +47,7 @@ The default base is `https://llm-gateway.truefoundry.com`. A custom `apiBaseUrl`
 
 ### TrueFoundry-Specific Configuration
 
-`metadata` is sent to the gateway in `X-TFY-METADATA`; avoid real user identifiers or secrets. `loggingConfig` is serialized into `X-TFY-LOGGING-CONFIG`. `openaiAccountNames` changes local OpenAI price lookup only and does not rewrite the account/model ID sent to the gateway. An ambient `OPENAI_ORGANIZATION` may also be forwarded by the compatible adapter unless deliberately overridden, as in the starter.
+`metadata` is sent to the gateway in `X-TFY-METADATA`; avoid real user identifiers or secrets. `loggingConfig` is serialized into `X-TFY-LOGGING-CONFIG`. `openaiAccountNames` changes local OpenAI price lookup only and does not rewrite the account/model ID sent to the gateway.
 
 ## Model Support
 
@@ -98,8 +96,6 @@ defaultTest:
           task: embedding
           loggingConfig:
             enabled: false
-          headers:
-            OpenAI-Organization: ''
 tests:
   - vars:
       query: 'What is machine learning?'

@@ -41,7 +41,7 @@ tests:
         value: 'Paris'
 ```
 
-An uncached run normally makes one Atlas Cloud target request with no hosted judge. Run with `--no-share` to prevent automatic Cloud sharing. The shared adapter can forward ambient `OPENAI_ORGANIZATION`; unset that value unless it is deliberately intended for Atlas Cloud.
+An uncached run normally makes one Atlas Cloud target request with no hosted judge. Run with `--no-share` to prevent automatic Cloud sharing.
 
 The default `apiBaseUrl` is `https://api.atlascloud.ai/v1`; promptfoo appends `/chat/completions` when sending chat requests. Atlas Cloud's image and video APIs use separate endpoints and asynchronous prediction handling; the `atlascloud:` provider implements the chat API.
 

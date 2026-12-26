@@ -153,6 +153,7 @@ providers:
       apiKeyEnvar: CLOUDFLARE_API_TOKEN
       headers:
         cf-aig-gateway-id: '{{env.CLOUDFLARE_GATEWAY_ID}}'
+        OpenAI-Organization: '' # Skip OPENAI_ORGANIZATION on this custom openai:chat endpoint
 ```
 
 This account API uses a Cloudflare API token with **Account → Workers AI → Read** permission as the bearer credential; a gateway-only token is insufficient. Set `CLOUDFLARE_API_TOKEN` to that token. The `cfAigToken` option above belongs to the provider-specific gateway routes and is not used in this configuration. See [Cloudflare REST authentication](https://developers.cloudflare.com/ai-gateway/usage/rest-api/#authentication).
@@ -161,7 +162,7 @@ For third-party models on the same account API, choose a supported model from Cl
 
 ### Provider-Specific Options
 
-Only options emitted by the selected Promptfoo adapter and accepted by the exact Cloudflare route are effective. The compatible adapter may also forward ambient `OPENAI_ORGANIZATION`; for a non-OpenAI upstream, deliberately override `OpenAI-Organization` with an empty configured header or remove the ambient value before the run.
+The `openai` gateway route accepts [OpenAI chat options](/docs/providers/openai/) supported by the model.
 
 ```yaml
 providers:

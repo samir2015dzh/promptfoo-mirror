@@ -54,7 +54,7 @@ tests:
         value: typeof output === 'string' && output.trim().length > 0
 ```
 
-An uncached run normally makes one OpenRouter target request and no hosted judge request; gateway fallback or retries can add upstream attempts. Run with `--no-share` to prevent automatic Cloud sharing. The current adapter also forwards ambient `OPENAI_ORGANIZATION` as an `OpenAI-Organization` header; unset it for this destination unless deliberately required.
+An uncached run normally makes one OpenRouter target request and no hosted judge request; gateway fallback or retries can add upstream attempts. Run with `--no-share` to prevent automatic Cloud sharing.
 
 If you route OpenRouter traffic through a proxy or OpenRouter-compatible gateway, set `apiBaseUrl` in the provider config. Precedence is `config.apiBaseUrl` → the hardcoded OpenRouter default (`https://openrouter.ai/api/v1`); the generic OpenAI `OPENAI_API_BASE_URL` / `OPENAI_BASE_URL` env fallbacks are not consulted for this provider.
 
