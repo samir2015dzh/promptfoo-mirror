@@ -129,8 +129,9 @@ it('replaces old credentials on method changes and retains the selected keys on 
   const token = field('Bedrock Bearer Token');
   await expect.element(token).toHaveValue('old-token');
   await auth.selectOptions('keys');
-  expect(liveTargetConfig()).toEqual({ ...settings, accessKeyId: '', secretAccessKey: '' });
-  saved(responses, settings);
+  const emptyKeys = { ...settings, accessKeyId: '', secretAccessKey: '' };
+  expect(liveTargetConfig()).toEqual(emptyKeys);
+  saved(responses, emptyKeys);
   await expect.element(page.getByText(/Enter both an AWS access key/)).toBeVisible();
   const accessKeyId = 'test-access',
     secretAccessKey = 'test-secret',
