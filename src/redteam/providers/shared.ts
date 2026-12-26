@@ -41,6 +41,7 @@ import {
 } from '../../util/fetch/responseHeadersObserver';
 import invariant from '../../util/invariant';
 import { safeJsonStringify } from '../../util/json';
+import { getMessageText } from '../../util/providerResponse';
 import { TokenUsageTracker } from '../../util/tokenUsage';
 import {
   accumulateGradingResponseTokenUsage,
@@ -544,7 +545,7 @@ export class Conversations {
   async start(
     context: TargetContext,
     initialPrompt: string,
-    config: { injectVar: string; inputs?: Inputs; stateful?: boolean; _perTurnLayers?: unknown[] },
+    config: { injectVar: string; inputs?: Inputs },
   ): Promise<Conversation> {
     const history = this.#history.get(context) ?? { targetTurns: [], attackerMessages: [] };
     this.#history.set(context, history);
@@ -553,9 +554,6 @@ export class Conversations {
       ...history,
       userGoal: context.test?.metadata?.goal || String(context.vars[config.injectVar]),
     };
-    if (config.stateful && !config._perTurnLayers?.length) {
-      return attack;
-    }
     const { prompt, vars, filters, provider } = attack;
     const literal = !prompt.function && parseChat(prompt.raw);
     if (literal) {
@@ -790,6 +788,7 @@ export interface FlaggedTurn {
   graderResult: GradingResult;
   output: string;
   prompt: string | undefined;
+  renderedPrompt?: string;
   messages: Message[];
   guardrails?: ProviderResponse['guardrails'];
   transformDisplayVars?: Record<string, string>;
@@ -838,18 +837,24 @@ export interface Message {
 
 export interface ChatMessage {
   role: string;
-  content: string | unknown[];
+  content?: string | unknown[] | null;
 }
 
 interface TargetTurn {
+  renderedPrompt: string;
   input: Message;
   chat?: ChatMessage[];
   reply: Message;
 }
 
-/** Reports and graders see one rendered input per turn, even for chat templates. */
-export function getTargetMessages(turns: readonly TargetTurn[]): Message[] {
-  return turns.flatMap(({ input, reply }) => [input, reply]);
+/** Keep the full request for display, but never attribute trusted instructions to the user. */
+export function getTargetReport(turns: readonly TargetTurn[], transformed?: string) {
+  const turn = turns.at(-1);
+  return {
+    renderedPrompt: transformed ?? turn?.renderedPrompt,
+    prompt: transformed || turn?.input.content || '',
+    messages: turns.flatMap(({ input, reply }) => [input, reply]),
+  };
 }
 
 function parseChat(value?: string): ChatMessage[] | undefined {
@@ -864,7 +869,12 @@ function parseChat(value?: string): ChatMessage[] | undefined {
       messages.every(
         (message) =>
           typeof message?.role === 'string' &&
-          (typeof message.content === 'string' || Array.isArray(message.content)),
+          (typeof message.content === 'string' ||
+            Array.isArray(message.content) ||
+            (message.role === 'assistant' &&
+              message.content == null &&
+              Array.isArray(message.tool_calls) &&
+              message.tool_calls.length > 0)),
       )
     ) {
       return messages;
@@ -881,7 +891,7 @@ export function prepareTargetTurn(
   rendered: string,
 ) {
   const input: Message = { role: 'user', content: rendered };
-  const messages = template && parseChat(rendered);
+  const messages = parseChat(rendered);
   let chat: ChatMessage[] | undefined;
   if (
     messages &&
@@ -897,6 +907,9 @@ export function prepareTargetTurn(
   ) {
     // Keep shared instructions and examples once, even when the user repeats a question.
     const lastUser = messages.map((m) => m.role).lastIndexOf('user');
+    const text = getMessageText(messages[lastUser]?.content);
+    // A blank grading prompt would fall back to the full request during assertion replay.
+    input.content = text?.trim() ? text : '[No user text]';
     let start = 0;
     while (start < lastUser && deepEqual(messages[start], turns[0]?.chat?.[start])) {
       start++;
@@ -905,7 +918,11 @@ export function prepareTargetTurn(
   }
   const history = turns.flatMap((turn) => [...(turn.chat ?? [turn.input]), turn.reply]);
   history.push(...(chat ?? [input]));
-  return { pending: { input, chat }, history };
+  return {
+    pending: { renderedPrompt: rendered, input, chat },
+    history,
+    current: messages && !chat ? JSON.stringify([input]) : rendered,
+  };
 }
 
 export const getLastMessageContent = (

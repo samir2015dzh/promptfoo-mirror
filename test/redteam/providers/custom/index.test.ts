@@ -65,9 +65,8 @@ it('sends a chat template prefix once and preserves multimodal user turns', asyn
     first,
     [...first, { role: 'assistant', content: 'Answer' }, user('Who?')],
   ]);
-  expect(result.metadata.redteamFinalPrompt).toBe(
-    JSON.stringify([...prefix, user('Who?')], null, 2),
-  );
+  expect(result.metadata.redteamFinalPrompt).toBe('Who?');
+  expect(result.prompt).toBe(JSON.stringify([...prefix, user('Who?')], null, 2));
 });
 
 it('counts negative unblocking decisions in grading without probing again', async () => {

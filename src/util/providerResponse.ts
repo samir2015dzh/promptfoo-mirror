@@ -65,3 +65,24 @@ export function getActualPromptWithFallback(
 ): string {
   return getActualPrompt(response, options) || originalPrompt;
 }
+
+/** Extract text without serializing embedded media. */
+export function getMessageText(content: unknown): string | undefined {
+  if (typeof content === 'string') {
+    return content;
+  }
+
+  if (Array.isArray(content)) {
+    const textParts = content
+      .map((part) => getMessageText(part))
+      .filter((part): part is string => typeof part === 'string');
+    return textParts.length > 0 ? textParts.join('\n') : undefined;
+  }
+
+  if (content && typeof content === 'object') {
+    const contentObject = content as Record<string, unknown>;
+    return getMessageText(contentObject.text ?? contentObject.content);
+  }
+
+  return undefined;
+}

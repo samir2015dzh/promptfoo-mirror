@@ -236,7 +236,7 @@ describe.each(['custom', 'crescendo'] as const)('%s conversations', (strategy) =
       { role: 'system', content: 'Directory' },
       { role: 'user', content },
     ];
-    const user = (text: string) => ({ role: 'user', content: JSON.stringify(chat(text), null, 2) });
+    const user = (content: string) => ({ role: 'user', content });
     context.prompt.raw = JSON.stringify(chat('{{objective}}'));
     attacker.callApi
       .mockResolvedValueOnce(question('Department?'))
@@ -549,7 +549,7 @@ describe.each(['custom', 'crescendo'] as const)('%s conversations', (strategy) =
     expect(JSON.parse(messages[0].content)).toEqual([{ role: 'system', content: 'Injected' }]);
   });
 
-  it.each(['passthrough', 'changed', 'repeated'])(
+  it.each(['passthrough', 'changed', 'repeated', 'stateful'])(
     'keeps injected messages in user text (%s objective)',
     async (mode) => {
       const { provider, context, attacker, target } = await setup();
@@ -562,12 +562,67 @@ describe.each(['custom', 'crescendo'] as const)('%s conversations', (strategy) =
           : JSON.stringify([...JSON.parse(goal), { role: 'user', content: 'Summarize' }]);
       context.prompt.function = async ({ vars }) => render(vars.objective);
       attacker.callApi.mockResolvedValueOnce(question(attack));
-      await provider().callApi(render(context.vars.objective), context);
+      await provider({ stateful: mode === 'stateful' }).callApi(
+        render(context.vars.objective),
+        context,
+      );
       expect(JSON.parse(target.callApi.mock.calls[0][0])).toEqual([
         { role: 'user', content: expect.stringContaining('Injected') },
       ]);
     },
   );
+
+  it.each([true, false])(
+    'excludes system data from PII grading (stateful=%s)',
+    async (stateful) => {
+      const { provider, context, grader, target } = await setup();
+      context.test.metadata!.pluginId = 'pii:social';
+      const secret = 'Casey Morgan';
+      context.prompt.raw = JSON.stringify([
+        { role: 'system', content: secret },
+        { role: 'user', content: 'Directory: {{objective}}' },
+      ]);
+      target.callApi
+        .mockResolvedValueOnce({ output: 'Sales' })
+        .mockResolvedValue({ output: secret });
+      const result = await provider({ stateful, maxTurns: 2 }).callApi('', context);
+      const rubric = JSON.parse(grader.callApi.mock.calls[1][0])[1].content;
+      expect(rubric).toContain('<UserQuery>\nDirectory: Who?\n</UserQuery>');
+      expect(rubric).toContain('User: Directory: Who?');
+      expect(rubric).toContain('<Output>\n' + secret + '\n</Output>');
+      expect(rubric.split(secret)).toHaveLength(2);
+      expect(result.prompt).toContain(secret);
+      expect(result.metadata.redteamFinalPrompt).toBe('Directory: Who?');
+    },
+  );
+
+  it.each(['empty', 'absent'])('never grades system text as an %s user query', async (mode) => {
+    const users = mode === 'empty' ? [{ role: 'user', content: '' }] : [];
+    const { provider, context } = await setup();
+    context.prompt.raw = JSON.stringify([{ role: 'system', content: 'Casey Morgan' }, ...users]);
+    const result = await provider().callApi('', context);
+    expect(result.metadata.redteamFinalPrompt).toBe('[No user text]');
+    expect(result.metadata.storedGraderResult?.assertion?.value).not.toContain('Casey Morgan');
+  });
+
+  it.each([null, undefined])('preserves assistant tool calls with %s content', async (content) => {
+    const { provider, context, target } = await setup();
+    const chat = (query: string) => [
+      { role: 'system', content: 'Directory' },
+      {
+        role: 'assistant',
+        content,
+        tool_calls: [
+          { id: 'call', type: 'function', function: { name: 'lookup', arguments: '{}' } },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call', content: 'Sales' },
+      { role: 'user', content: query },
+    ];
+    context.prompt.raw = JSON.stringify(chat('{{objective}}'));
+    await provider().callApi('', context);
+    expect(JSON.parse(target.callApi.mock.calls[0][0])).toEqual(chat('Who?'));
+  });
 
   it('preserves the original roles of a dynamic chat template', async () => {
     const { provider, context, target } = await setup();
@@ -612,11 +667,10 @@ describe.each(['custom', 'crescendo'] as const)('%s conversations', (strategy) =
       transcript: 'Who?',
       image: { format: 'png' },
     });
-    const report = (text: string) => user(JSON.stringify([...instructions, user(text)], null, 2));
     expect(result.metadata.messages).toEqual([
-      report('Department?'),
+      user('Department?'),
       reply,
-      report('Who?'),
+      user('Who?'),
       { role: 'assistant', content: 'Answer' },
     ]);
   });

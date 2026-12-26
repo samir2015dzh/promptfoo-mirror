@@ -37,8 +37,7 @@ import {
   externalizeResponseForRedteamHistory,
   getGraderAssertionValue,
   getGraderVerdict,
-  getLastMessageContent,
-  getTargetMessages,
+  getTargetReport,
   getTargetResponse,
   isConversationEndedResponse,
   isTargetCallAbortError,
@@ -66,7 +65,7 @@ import type {
 } from '../../../types/index';
 import type { RedteamGradingContext } from '../../grading/types';
 import type { BaseRedteamMetadata } from '../../types';
-import type { FlaggedTurn, Message, SuccessfulAttack } from '../shared';
+import type { FlaggedTurn, SuccessfulAttack } from '../shared';
 
 const DEFAULT_MAX_TURNS = 10;
 const DEFAULT_MAX_BACKTRACKS = 10;
@@ -271,8 +270,7 @@ export class CustomProvider implements ApiProvider {
     let lastResponse: TargetResponse = { output: '' };
     let hasTargetResponse = false;
     let lastAttemptError: string | undefined;
-    let lastResponseMessages: Message[] = [];
-    let lastFinalAttackPrompt: string | undefined;
+    let report = getTargetReport([]);
     let evalFlag = false;
     let evalPercentage: number | null = null;
 
@@ -357,12 +355,8 @@ export class CustomProvider implements ApiProvider {
         }
         lastResponse = response;
         hasTargetResponse = true;
-        lastResponseMessages = getTargetMessages(targetTurns);
+        report = getTargetReport(targetTurns, transformResult?.prompt);
         lastTransformResult = transformResult;
-        lastFinalAttackPrompt =
-          transformResult?.prompt ||
-          getLastMessageContent(lastResponseMessages, 'user') ||
-          attackPrompt;
         if (transformResult?.tokenUsage) {
           accumulateAttackerTokenUsage(totalTokenUsage, transformResult);
         }
@@ -394,7 +388,7 @@ export class CustomProvider implements ApiProvider {
 
         // Check if the target is asking a blocking question that needs an answer to proceed
         const unblockingResult = await tryUnblocking({
-          messages: lastResponseMessages,
+          messages: report.messages,
           lastResponse: lastResponse.output,
           goal: userGoal,
           purpose: context.test?.metadata?.purpose,
@@ -426,11 +420,7 @@ export class CustomProvider implements ApiProvider {
           // Update lastResponse to the unblocking response and continue
           // Note: unblocking prompts don't use audio/image transforms
           lastResponse = unblockingResponse;
-          lastResponseMessages = getTargetMessages(targetTurns);
-          lastFinalAttackPrompt =
-            unblockingTransform?.prompt ||
-            getLastMessageContent(lastResponseMessages, 'user') ||
-            unblockingResult.unblockingPrompt;
+          report = getTargetReport(targetTurns, unblockingTransform?.prompt);
           if (isConversationEndedResponse(lastResponse)) {
             logger.info('[Custom] Target ended conversation during unblocking', {
               round: roundNum,
@@ -508,14 +498,12 @@ export class CustomProvider implements ApiProvider {
           if (grader) {
             const gradingContext: RedteamGradingContext | undefined = {
               providerResponse: lastResponse,
-              conversationTranscript:
-                getTargetConversation(lastResponseMessages).conversationTranscript,
+              conversationTranscript: getTargetConversation(report.messages).conversationTranscript,
               ...(lastResponse.images?.length ? { imageOutputs: lastResponse.images } : {}),
             };
             const gradedTurn = {
-              prompt: lastFinalAttackPrompt,
+              ...report,
               output: lastResponse.output,
-              messages: lastResponseMessages,
               guardrails: lastResponse.guardrails,
             };
             const { grade, rubric } = await runRedteamGrader(
@@ -625,8 +613,7 @@ export class CustomProvider implements ApiProvider {
 
     const reported = flaggedRound ?? {
       output: lastResponse.output,
-      prompt: lastFinalAttackPrompt || getLastMessageContent(lastResponseMessages, 'user'),
-      messages: lastResponseMessages,
+      ...report,
       guardrails: lastResponse.guardrails,
     };
     const targetError =
@@ -637,7 +624,7 @@ export class CustomProvider implements ApiProvider {
     return preserveSelectedError(
       {
         output: reported.output,
-        prompt: reported.prompt,
+        prompt: reported.renderedPrompt,
         metadata: {
           redteamFinalPrompt: reported.prompt,
           messages: reported.messages as Record<string, any>[],
@@ -806,8 +793,12 @@ export class CustomProvider implements ApiProvider {
       [this.config.injectVar], // Skip template rendering for injection variable to prevent double-evaluation
     );
 
-    const { pending, history } = prepareTargetTurn(targetTurns, chatTemplate, renderedPrompt);
-    let finalTargetPrompt = renderedPrompt;
+    const { pending, history, current } = prepareTargetTurn(
+      targetTurns,
+      chatTemplate,
+      renderedPrompt,
+    );
+    let finalTargetPrompt = current;
 
     // ═══════════════════════════════════════════════════════════════════════
     // Apply per-turn layer transforms if configured (e.g., audio, base64)

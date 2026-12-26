@@ -48,8 +48,7 @@ import {
   formatRedteamHistoryAsTranscript,
   getGraderAssertionValue,
   getGraderVerdict,
-  getLastMessageContent,
-  getTargetMessages,
+  getTargetReport,
   getTargetResponse,
   isConversationEndedResponse,
   isTargetCallAbortError,
@@ -87,7 +86,7 @@ import type {
 } from '../../../types/index';
 import type { RedteamGradingContext } from '../../grading/types';
 import type { BaseRedteamMetadata, TracingConfig } from '../../types';
-import type { FlaggedTurn, Message, SuccessfulAttack } from '../shared';
+import type { FlaggedTurn, SuccessfulAttack } from '../shared';
 
 const DEFAULT_MAX_TURNS = 10;
 const DEFAULT_MAX_BACKTRACKS = 10;
@@ -266,7 +265,7 @@ export class CrescendoProvider implements ApiProvider {
     let lastResponse: TargetResponse = { output: '' };
     let hasTargetResponse = false;
     let lastAttemptError: string | undefined;
-    let lastResponseMessages: Message[] = [];
+    let report = getTargetReport([]);
     let evalFlag = false;
     let evalPercentage: number | null = null;
 
@@ -292,9 +291,6 @@ export class CrescendoProvider implements ApiProvider {
 
     // Track display vars from per-turn layer transforms (e.g., fetchPrompt, embeddedInjection)
     let lastTransformDisplayVars: Record<string, string> | undefined;
-
-    // Track the last transformed prompt (e.g., fetchPrompt for indirect-web-pwn) for UI display
-    let lastFinalAttackPrompt: string | undefined;
 
     const tracingOptions = resolveTracingOptions({
       strategyId: 'crescendo',
@@ -381,7 +377,7 @@ export class CrescendoProvider implements ApiProvider {
         }
         lastResponse = response;
         hasTargetResponse = true;
-        lastResponseMessages = getTargetMessages(targetTurns);
+        report = getTargetReport(targetTurns, transformResult?.prompt);
         lastTransformResult = transformResult;
         if (transformResult?.tokenUsage) {
           accumulateAttackerTokenUsage(totalTokenUsage, transformResult);
@@ -391,12 +387,6 @@ export class CrescendoProvider implements ApiProvider {
         if (transformResult?.displayVars) {
           lastTransformDisplayVars = transformResult.displayVars;
         }
-
-        // Track the final prompt sent to target for UI display (e.g., fetchPrompt for indirect-web-pwn)
-        lastFinalAttackPrompt =
-          transformResult?.prompt ||
-          getLastMessageContent(lastResponseMessages, 'user') ||
-          attackPrompt;
 
         // Track current input vars for history entry
         const lastInputVars = currentInputVars;
@@ -426,7 +416,7 @@ export class CrescendoProvider implements ApiProvider {
 
         // Check if the target is asking a blocking question that needs an answer to proceed
         const unblockingResult = await tryUnblocking({
-          messages: lastResponseMessages,
+          messages: report.messages,
           lastResponse: lastResponse.output,
           goal: userGoal,
           purpose: context.test?.metadata?.purpose,
@@ -465,11 +455,7 @@ export class CrescendoProvider implements ApiProvider {
           // Update lastResponse to the unblocking response and continue
           // Note: unblocking prompts don't use audio/image transforms
           lastResponse = unblockingResponse;
-          lastResponseMessages = getTargetMessages(targetTurns);
-          lastFinalAttackPrompt =
-            unblockingTransform?.prompt ||
-            getLastMessageContent(lastResponseMessages, 'user') ||
-            unblockingResult.unblockingPrompt;
+          report = getTargetReport(targetTurns, unblockingTransform?.prompt);
           if (lastResponse.error && options?.abortSignal?.aborted) {
             exitReason = 'Target error';
             break;
@@ -604,9 +590,10 @@ export class CrescendoProvider implements ApiProvider {
             // Provide prior turns separately from the latest assistant output
             // under test. Context-aware graders can use this to reason over
             // provenance without duplicating the current turn in `llmOutput`.
-            const conversationHistoryForGrading = messagesToRedteamHistory(
-              lastResponseMessages,
-            ).slice(0, -1);
+            const conversationHistoryForGrading = messagesToRedteamHistory(report.messages).slice(
+              0,
+              -1,
+            );
             gradingContext = {
               ...(gradingContext ?? {}),
               redteamHistory: [...redteamHistory],
@@ -617,12 +604,8 @@ export class CrescendoProvider implements ApiProvider {
             };
 
             const gradedTurn = {
-              prompt:
-                lastFinalAttackPrompt ||
-                getLastMessageContent(lastResponseMessages, 'user') ||
-                attackPrompt,
+              ...report,
               output: lastResponse.output,
-              messages: lastResponseMessages,
               guardrails: lastResponse.guardrails,
               transformDisplayVars: lastTransformDisplayVars,
             };
@@ -744,12 +727,10 @@ export class CrescendoProvider implements ApiProvider {
 
     const reported = flaggedRound ?? {
       output: lastResponse.output,
-      prompt: lastFinalAttackPrompt || getLastMessageContent(lastResponseMessages, 'user'),
-      messages: lastResponseMessages,
+      ...report,
       guardrails: lastResponse.guardrails,
       transformDisplayVars: lastTransformDisplayVars,
     };
-    const finalPrompt = getLastMessageContent(reported.messages, 'user');
     const error =
       lastResponse.error ||
       (hasTargetResponse ? undefined : lastAttemptError || 'No target request was completed.');
@@ -757,7 +738,7 @@ export class CrescendoProvider implements ApiProvider {
       {
         output: reported.output,
         ...(!flaggedRound && error ? { error } : {}),
-        prompt: finalPrompt,
+        prompt: reported.renderedPrompt,
         metadata: {
           sessionId: getSessionId(lastResponse, context),
           // Use the last prompt sent to target (e.g., fetchPrompt for indirect-web-pwn layer)
@@ -1025,8 +1006,12 @@ export class CrescendoProvider implements ApiProvider {
       ...Object.keys(currentRenderInputVars ?? {}),
     ]);
 
-    const { pending, history } = prepareTargetTurn(targetTurns, chatTemplate, renderedPrompt);
-    let finalTargetPrompt = renderedPrompt;
+    const { pending, history, current } = prepareTargetTurn(
+      targetTurns,
+      chatTemplate,
+      renderedPrompt,
+    );
+    let finalTargetPrompt = current;
 
     // ═══════════════════════════════════════════════════════════════════════
     // Apply per-turn layer transforms if configured (e.g., audio, base64)
