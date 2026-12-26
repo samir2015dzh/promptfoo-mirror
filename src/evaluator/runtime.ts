@@ -1,8 +1,11 @@
+import { hash } from 'crypto';
+
 import {
   type CompletedPrompt,
   type EvalRuntimeOptions,
   type EvaluateResult,
   isApiProvider,
+  type TestCase,
   type TestSuite,
   type UnifiedConfig,
   type Vars,
@@ -89,6 +92,45 @@ export interface EvaluatorRuntime<
     outputPath: string | string[] | undefined,
     options: EvaluatorResultWriterOptions,
   ): EvaluatorResultWriter[];
+}
+
+export function canExpandVariable(value: unknown) {
+  return Array.isArray(value)
+    ? typeof value[0] === 'string'
+    : typeof value === 'string' && value.startsWith('file://');
+}
+
+/** Only expanded dimensions identify a tuple. Scalar transform outputs can change each run. */
+export function expansionId(inputs: Vars | undefined, expanded: Vars | undefined) {
+  const tuple = Object.keys(inputs ?? {})
+    .sort()
+    .flatMap((key) => {
+      const value = inputs?.[key];
+      return canExpandVariable(value) && typeof expanded?.[key] === 'string'
+        ? [[key, expanded[key]]]
+        : [];
+    });
+  return tuple.length ? hash('sha256', JSON.stringify(tuple), 'hex').slice(0, 24) : undefined;
+}
+
+// Preserve the identity of an expanded tuple even if a transform reorders
+// values or beforeEach rewrites variables. Repeated identical tuples stay distinct.
+export function identifyExpansions(test: TestCase, inputs: (Vars | undefined)[]) {
+  if (test.metadata?.__promptfoo?.sourceTestIndex === undefined) {
+    return [];
+  }
+  const counts = new Map<string, number>();
+  return inputs.map((vars) => {
+    const key = expansionId(test.vars, vars);
+    if (!key) {
+      // Distinguish a scalar output (including a collapsed array) from old
+      // exports without expansion metadata.
+      return '';
+    }
+    const count = counts.get(key) ?? 0;
+    counts.set(key, count + 1);
+    return count ? `${key}:${count}` : key;
+  });
 }
 
 // Multi-turn providers add sessionId. Other runtime variables, such as

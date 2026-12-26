@@ -15,7 +15,6 @@ import { getEnvBool, getEvalTimeoutMs, getMaxEvalTimeMs, isCI } from '../envars'
 import {
   applyInputTransform,
   buildScenarioTests,
-  canExpandVariable,
   getTestVarCombinations,
   isVarExpansionDisabled,
   runExtensionHook,
@@ -71,7 +70,6 @@ import {
   TestSuiteConfigSchema,
 } from '../types/index';
 import { type ApiProvider, isApiProvider } from '../types/providers';
-import { identifyExpansions } from '../util/comparison';
 import { createDefaultPromptMetrics, updatePromptResultCounts } from '../util/eval/promptMetrics';
 import { isNonTransientHttpStatus } from '../util/fetch/errors';
 import { waitForPromiseWithAbort } from '../util/fetch/requestSignal';
@@ -138,7 +136,12 @@ import {
   retainTimedOutWork,
   runEvalInternal,
 } from './runEval';
-import { filterRuntimeVars, snapshotHookValue } from './runtime';
+import {
+  canExpandVariable,
+  filterRuntimeVars,
+  identifyExpansions,
+  snapshotHookValue,
+} from './runtime';
 
 import type {
   EvalConversations,

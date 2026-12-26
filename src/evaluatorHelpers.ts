@@ -5,7 +5,7 @@ import { globSync } from 'glob/raw';
 import cliState from './cliState';
 import { getEnvBool } from './envars';
 import { importModule } from './esm';
-import { snapshotHookValue } from './evaluator/runtime';
+import { canExpandVariable, snapshotHookValue } from './evaluator/runtime';
 import { getPrompt as getHeliconePrompt } from './integrations/helicone';
 import { getPrompt as getLangfusePrompt } from './integrations/langfuse';
 import { getPrompt as getPortkeyPrompt } from './integrations/portkey';
@@ -1095,12 +1095,6 @@ export function getTestVarCombinations(test: AtomicTestCase, mode: 'match' | 'ru
   return isVarExpansionDisabled(test)
     ? [test.vars]
     : generateVarCombinations(test.vars || {}, mode);
-}
-
-export function canExpandVariable(value: unknown) {
-  return Array.isArray(value)
-    ? typeof value[0] === 'string'
-    : typeof value === 'string' && value.startsWith('file://');
 }
 
 export function generateVarCombinations(

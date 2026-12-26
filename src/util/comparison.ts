@@ -1,12 +1,11 @@
 import deepEqual from 'fast-deep-equal';
 import { filterRuntimeVars, isRuntimeVar } from '../evaluator/runtime';
 import { type EvaluateResult, type TestCase } from '../types';
-import { sha256 } from './createHash';
 import { providerToIdentifier } from './provider';
 
 import type { Vars } from '../types/index';
 
-export { filterRuntimeVars, isRuntimeVar };
+export { expansionId, filterRuntimeVars, isRuntimeVar } from '../evaluator/runtime';
 
 /**
  * Extracts only runtime variables from a vars object.
@@ -29,40 +28,6 @@ export function extractRuntimeVars(vars: Vars | undefined): Vars | undefined {
 
 export function varsMatch(vars1: Vars | undefined, vars2: Vars | undefined) {
   return deepEqual(vars1, vars2);
-}
-
-/** Only expanded dimensions identify a tuple. Scalar transform outputs can change each run. */
-export function expansionId(inputs: Vars | undefined, expanded: Vars | undefined) {
-  const tuple = Object.keys(inputs ?? {})
-    .sort()
-    .flatMap((key) => {
-      const value = inputs?.[key];
-      const expands =
-        (Array.isArray(value) && typeof value[0] === 'string') ||
-        (typeof value === 'string' && value.startsWith('file://'));
-      return expands && typeof expanded?.[key] === 'string' ? [[key, expanded[key]]] : [];
-    });
-  return tuple.length ? sha256(JSON.stringify(tuple)).slice(0, 24) : undefined;
-}
-
-// Preserve the identity of an expanded tuple even if a transform reorders
-// values or beforeEach rewrites variables. Repeated identical tuples stay distinct.
-export function identifyExpansions(test: TestCase, inputs: (Vars | undefined)[]) {
-  if (test.metadata?.__promptfoo?.sourceTestIndex === undefined) {
-    return [];
-  }
-  const counts = new Map<string, number>();
-  return inputs.map((vars) => {
-    const key = expansionId(test.vars, vars);
-    if (!key) {
-      // Distinguish a scalar output (including a collapsed array) from old
-      // exports without expansion metadata.
-      return '';
-    }
-    const count = counts.get(key) ?? 0;
-    counts.set(key, count + 1);
-    return count ? `${key}:${count}` : key;
-  });
 }
 
 /** Configured inputs identify a test. Sessions and selected expansions belong to a run. */
