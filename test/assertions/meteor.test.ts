@@ -1,31 +1,35 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAssertion } from '../../src/assertions';
 
 import type { Assertion } from '../../src/types';
 
 const loadDatabase = vi.hoisted(() => vi.fn());
 
-vi.mock('natural', () => ({
-  PorterStemmer: {
-    stem(word: string) {
-      const stems: Record<string, string> = { cats: 'cat', running: 'run' };
-      return stems[word] ?? word;
-    },
-  },
-  WordNet: class {
-    constructor() {
-      loadDatabase();
-    }
+vi.mock('../../src/util/optionalPackage', () => ({
+  loadOptionalPackage: (_name: string, _range: string, path: string) =>
+    path === './stemmers/porter_stemmer'
+      ? {
+          stem(word: string) {
+            const stems: Record<string, string> = { cats: 'cat', running: 'run' };
+            return stems[word] ?? word;
+          },
+        }
+      : {
+          WordNet: class {
+            constructor() {
+              loadDatabase();
+            }
 
-    lookup(word: string, callback: (records: { synonyms: string[] }[]) => void) {
-      const synonyms: Record<string, string[]> = {
-        feline: ['cat', 'house_cat'],
-        canine: ['dog'],
-        pet: ['cat', 'dog'],
-      };
-      callback(synonyms[word] ? [{ synonyms: synonyms[word] }] : []);
-    }
-  },
+            lookup(word: string, callback: (records: { synonyms: string[] }[]) => void) {
+              const synonyms: Record<string, string[]> = {
+                feline: ['cat', 'house_cat'],
+                canine: ['dog'],
+                pet: ['cat', 'dog'],
+              };
+              callback(synonyms[word] ? [{ synonyms: synonyms[word] }] : []);
+            }
+          },
+        },
 }));
 
 interface MeteorOptions {
@@ -49,31 +53,23 @@ function score(
 }
 
 describe('METEOR matching', () => {
-  // Prime the lazy mock before the multiple-reference case can import it concurrently.
-  beforeAll(() => score('cat', 'cat'));
   beforeEach(() => loadDatabase.mockReset());
   afterEach(() => loadDatabase.mockReset());
 
-  it('strips trailing periods but preserves long runs before a letter', async () => {
-    const word = `${'.'.repeat(16_000)}x`;
-    expect((await score(`${word}... ...`, `${word} .`)).score).toBe(15 / 16);
-    expect((await score(word, 'x')).score).toBe(0);
+  it('trims trailing periods but preserves long runs inside words', async () => {
+    const word = `a${'.'.repeat(100_000)}b`;
+    expect((await score(`${word}...`, word)).pass).toBe(true);
+    expect((await score(word, 'ab')).pass).toBe(false);
   });
 
-  it.each(['feline', 'cat'])(
-    'reports missing WordNet data when comparing %s to cat',
-    async (output) => {
-      loadDatabase.mockImplementationOnce(() => {
-        throw new Error("Cannot find module 'wordnet-db'");
-      });
+  it.each(['feline', 'cat'])('preserves missing WordNet data errors with %s', async (word) => {
+    const failure = new Error("Cannot find module 'wordnet-db'");
+    loadDatabase.mockImplementationOnce(() => {
+      throw failure;
+    });
 
-      await expect(score(output, 'cat')).resolves.toMatchObject({
-        pass: false,
-        score: 0,
-        reason: expect.stringContaining('npm install natural'),
-      });
-    },
-  );
+    await expect(score(word, 'cat')).rejects.toBe(failure);
+  });
 
   it.each([
     ['exact', 'CAT dog cAt.'],

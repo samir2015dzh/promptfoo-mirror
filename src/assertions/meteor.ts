@@ -1,18 +1,25 @@
 import invariant from '../util/invariant';
+import { loadOptionalPackage, OptionalPackageError } from '../util/optionalPackage';
 
 import type { AssertionParams, GradingResult } from '../types/index';
 
-async function loadNatural() {
-  try {
-    // Native ESM imports expose Natural's CommonJS exports under default.
-    const naturalModule = await import('natural');
-    return 'default' in naturalModule ? naturalModule.default : naturalModule;
-  } catch (_err) {
-    throw new Error(
-      'The "natural" package is required for METEOR assertions. Install it with: npm install natural@^8.2.6',
-    );
-  }
+type Natural = typeof import('natural');
+type DataRecord = { synonyms: string[] };
+
+// Load only the English stemmer and WordNet. Natural's root also initializes database clients.
+function loadNatural() {
+  const range = '^8.2.6';
+  const stemmer = loadOptionalPackage<Natural['PorterStemmer']>(
+    'natural',
+    range,
+    './stemmers/porter_stemmer',
+  );
+  const { WordNet } = loadOptionalPackage<Pick<Natural, 'WordNet'>>('natural', range, './wordnet');
+  return { stemmer, WordNet };
 }
+
+type NaturalDependencies = ReturnType<typeof loadNatural>;
+let natural: NaturalDependencies | undefined;
 
 interface MeteorAssertion {
   threshold?: number;
@@ -49,7 +56,11 @@ function referencePositions(words: string[], used: Uint8Array, key: (word: strin
   return positions;
 }
 
-async function align(candidate: string[], reference: string[]): Promise<Int32Array> {
+async function align(
+  candidate: string[],
+  reference: string[],
+  { stemmer, WordNet }: NaturalDependencies,
+): Promise<Int32Array> {
   // Each candidate keeps its original index and can claim one reference across all stages.
   const alignment = new Int32Array(candidate.length).fill(-1);
   const used = new Uint8Array(reference.length);
@@ -60,11 +71,10 @@ async function align(candidate: string[], reference: string[]): Promise<Int32Arr
     remaining--;
   }
 
-  const { PorterStemmer, WordNet } = await loadNatural();
   // Even fully aligned inputs must report missing WordNet data.
   const wordNet = new WordNet();
   const exact = (word: string) => word;
-  const stem = (word: string) => PorterStemmer.stem(word);
+  const stem = (word: string) => stemmer.stem(word);
   for (const key of [exact, stem]) {
     const positions = referencePositions(reference, used, key);
     for (let i = candidate.length - 1; i >= 0; i--) {
@@ -88,7 +98,7 @@ async function align(candidate: string[], reference: string[]): Promise<Int32Arr
     if (alignment[i] !== -1) {
       continue;
     }
-    const synsets = await new Promise<{ synonyms: string[] }[]>((resolve) => {
+    const synsets = await new Promise<DataRecord[]>((resolve) => {
       wordNet.lookup(candidate[i], resolve);
     });
     const synonyms = synsets.flatMap((synset) =>
@@ -107,13 +117,12 @@ async function align(candidate: string[], reference: string[]): Promise<Int32Arr
 }
 
 async function calculateSingleMeteorScore(
-  candidate: string[],
   reference: string[],
-  alpha: number,
-  beta: number,
-  gamma: number,
+  candidate: string[],
+  dependencies: NaturalDependencies,
+  { alpha = 0.9, beta = 3, gamma = 0.5 }: MeteorAssertion,
 ): Promise<number> {
-  const alignment = await align(candidate, reference);
+  const alignment = await align(candidate, reference, dependencies);
   let matchesCount = 0;
   let chunkCount = 0;
   for (let i = 0; i < alignment.length; i++) {
@@ -150,6 +159,7 @@ export async function handleMeteorAssertion({
   outputString,
   renderedValue,
 }: AssertionParams): Promise<GradingResult> {
+  // Validate inputs
   invariant(
     typeof renderedValue === 'string' ||
       (Array.isArray(renderedValue) && renderedValue.every((v) => typeof v === 'string')),
@@ -157,20 +167,26 @@ export async function handleMeteorAssertion({
   );
 
   const references = Array.isArray(renderedValue) ? renderedValue : [renderedValue];
-
-  const meteorAssertion = assertion as MeteorAssertion;
-  const alpha = meteorAssertion.alpha ?? 0.9;
-  const beta = meteorAssertion.beta ?? 3.0;
-  const gamma = meteorAssertion.gamma ?? 0.5;
-  const threshold = meteorAssertion.threshold ?? 0.5;
-
   if (!outputString || references.length === 0) {
     throw new Error('Invalid inputs');
   }
+
+  try {
+    natural ??= loadNatural();
+  } catch (error) {
+    if (error instanceof OptionalPackageError) {
+      return { pass: false, score: 0, reason: error.message, assertion };
+    }
+    throw error;
+  }
+
+  const dependencies = natural;
   const candidate = tokenize(outputString);
+  const options = assertion as MeteorAssertion;
+  const threshold = options.threshold ?? 0.5;
   const scores = await Promise.all(
     references.map((reference) =>
-      calculateSingleMeteorScore(candidate, tokenize(reference), alpha, beta, gamma),
+      calculateSingleMeteorScore(tokenize(reference), candidate, dependencies, options),
     ),
   );
   const score = Math.max(...scores);
