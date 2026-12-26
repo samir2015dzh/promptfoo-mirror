@@ -69,6 +69,7 @@ import {
   TestSuiteConfigSchema,
 } from '../types/index';
 import { type ApiProvider, isApiProvider } from '../types/providers';
+import { identifyExpansions } from '../util/comparison';
 import { createDefaultPromptMetrics, updatePromptResultCounts } from '../util/eval/promptMetrics';
 import { isNonTransientHttpStatus } from '../util/fetch/errors';
 import { filterByRange, parseFilterRange } from '../util/filterRange';
@@ -1181,6 +1182,15 @@ function appendRunEvalOptionsForTestCase({
   const promptPrefix = testCase.options?.prefix ?? getDefaultTest(testSuite)?.options?.prefix ?? '';
   const promptSuffix = testCase.options?.suffix ?? getDefaultTest(testSuite)?.options?.suffix ?? '';
   const varCombinations = getTestVarCombinations(testCase);
+  const { combinations, ...source } = testCase.metadata?.__promptfoo ?? {};
+  const keys = identifyExpansions(testCase, varCombinations);
+  if (combinations) {
+    const available = new Set(keys);
+    invariant(
+      Object.keys(combinations).every((key) => available.has(key)),
+      'Missing selected variable combination',
+    );
+  }
 
   const globalRepeat = normalizeRepeatCount(options.repeat);
   const testRepeat = normalizeRepeatCount(testCase.options?.repeat, globalRepeat);
@@ -1190,6 +1200,18 @@ function appendRunEvalOptionsForTestCase({
   };
   for (let repeatIndex = 0; repeatIndex < testRepeat; repeatIndex++) {
     for (const [varCombinationIndex, vars] of varCombinations.entries()) {
+      const key = keys[varCombinationIndex];
+      const runtime = key && combinations?.[key];
+      if (combinations && !runtime) {
+        continue;
+      }
+      const expanded =
+        key === undefined
+          ? testCase
+          : {
+              ...testCase,
+              metadata: { ...testCase.metadata, __promptfoo: { ...source, expansionId: key } },
+            };
       appendRunEvalOptionsForVars({
         concurrency,
         conversations,
@@ -1205,10 +1227,10 @@ function appendRunEvalOptionsForTestCase({
           testRepeat > 1 ? `test-${testCaseIndex}-vars-${varCombinationIndex}` : undefined,
         repeatIndex,
         runEvalOptions,
-        testCase,
+        testCase: expanded,
         testIdx: nextTestIdx,
         testSuite,
-        vars,
+        vars: runtime ? { ...vars, ...runtime } : vars,
       });
       nextTestIdx++;
     }

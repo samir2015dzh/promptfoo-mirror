@@ -1063,10 +1063,10 @@ function restoreTestSelection(tests: TestCase[], saved: TestCase[]) {
 // index. Preserve all tests and apply the selected rows and sessions later.
 function preserveHookInputs(scenario: Scenario, selected: TestCase[]) {
   const tests: TestCase[] = scenario.tests ?? [{}];
-  const rows = tests.map(() => new Map<number, TestCase['vars']>());
+  const rows = tests.map(() => new Map<number, object>());
   for (const test of selected) {
-    const { sourceTestIndex, scenarioIndex } = test.metadata?.__promptfoo;
-    rows[sourceTestIndex].set(scenarioIndex, extractRuntimeVars(test.vars) ?? {});
+    const { sourceTestIndex, scenarioIndex, combinations } = test.metadata?.__promptfoo;
+    rows[sourceTestIndex].set(scenarioIndex, { vars: extractRuntimeVars(test.vars), combinations });
   }
   return tests.map((test, i) => ({
     ...test,
@@ -1084,13 +1084,19 @@ async function selectScenarioTests(
 ) {
   const scenarios: Scenario[] = suite.scenarios.map((scenario) => ({ ...scenario, tests: [] }));
   const scope: { group: Scenario; data: Scenario['config'][number] }[] = [];
+  // beforeEach can alter result inputs but runs after scenario expansion.
+  const hookInputs =
+    !selection &&
+    suite.extensions?.some((extension) => getExtensionHookName(extension) !== 'beforeEach')
+      ? suite.scenarios
+      : undefined;
   const rows = [...suite.tests];
   for (const [index, scenario] of suite.scenarios.entries()) {
     for (const data of scenario.config) {
       const merged = buildScenarioTests(scenario, data, scope.length, suite.defaultTest);
       for (const [i, { metadata }] of merged.entries()) {
         const row = { ...scenario.tests?.[i], metadata };
-        if (suite.extensions?.length && !selection) {
+        if (hookInputs) {
           markSourceTest(row, i);
         }
         rows.push(row);
@@ -1152,7 +1158,7 @@ async function selectScenarioTests(
     const index = test.metadata?.__promptfoo?.scenarioIndex;
     (scope[index]?.group.tests ?? tests).push(test);
   }
-  return { tests, scenarios };
+  return { tests, scenarios, hookInputs };
 }
 
 async function resolveLoadedConfig(
@@ -1455,18 +1461,15 @@ async function resolveLoadedConfig(
         },
         providers: parsedProviders,
         prompts: parsedPrompts,
-        // Named hooks for later stages cannot edit the suite before expansion.
         extensions: config.extensions?.filter(
-          (extension) =>
-            !['beforeEach', 'afterEach', 'afterAll'].includes(
-              getExtensionHookName(extension) ?? '',
-            ),
+          (extension) => !['afterEach', 'afterAll'].includes(getExtensionHookName(extension) ?? ''),
         ),
       };
-      if (suite.extensions?.length && !selection) {
-        hookInputs = parsedScenarios;
-      }
-      ({ tests: testConfigs, scenarios: parsedScenarios } = await cliState.withSafeMode(
+      ({
+        tests: testConfigs,
+        scenarios: parsedScenarios,
+        hookInputs,
+      } = await cliState.withSafeMode(
         Boolean(cmdObj.safeMode || commandLineOptions?.safeMode),
         () =>
           selectScenarioTests(

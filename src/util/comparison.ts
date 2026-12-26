@@ -1,5 +1,6 @@
 import deepEqual from 'fast-deep-equal';
 import { type EvaluateResult, type TestCase } from '../types';
+import { sha256 } from './createHash';
 import { providerToIdentifier } from './provider';
 
 import type { Vars } from '../types/index';
@@ -74,13 +75,47 @@ export function varsMatch(vars1: Vars | undefined, vars2: Vars | undefined) {
   return deepEqual(vars1, vars2);
 }
 
-/** Configured inputs identify a test. Sessions and selected array indices belong to a run. */
+/** Only expanded dimensions identify a tuple. Scalar transform outputs can change each run. */
+export function expansionId(inputs: Vars | undefined, expanded: Vars | undefined) {
+  const tuple = Object.keys(inputs ?? {})
+    .sort()
+    .flatMap((key) => {
+      const value = inputs?.[key];
+      const expands =
+        (Array.isArray(value) && typeof value[0] === 'string') ||
+        (typeof value === 'string' && value.startsWith('file://'));
+      return expands && typeof expanded?.[key] === 'string' ? [[key, expanded[key]]] : [];
+    });
+  return tuple.length ? sha256(JSON.stringify(tuple)).slice(0, 24) : undefined;
+}
+
+// Preserve the identity of an expanded tuple even if a transform reorders
+// values or beforeEach rewrites variables. Repeated identical tuples stay distinct.
+export function identifyExpansions(test: TestCase, inputs: (Vars | undefined)[]) {
+  if (test.metadata?.__promptfoo?.sourceTestIndex === undefined) {
+    return [];
+  }
+  const counts = new Map<string, number>();
+  return inputs.map((vars) => {
+    const key = expansionId(test.vars, vars);
+    if (!key) {
+      // Distinguish a scalar output (including a collapsed array) from old
+      // exports without expansion metadata.
+      return '';
+    }
+    const count = counts.get(key) ?? 0;
+    counts.set(key, count + 1);
+    return count ? `${key}:${count}` : key;
+  });
+}
+
+/** Configured inputs identify a test. Sessions and selected expansions belong to a run. */
 export function getTestCaseDeduplicationKey(test: TestCase): string {
   const metadata = {
     ...test.metadata,
     __promptfoo: {
       ...test.metadata?.__promptfoo,
-      selectedVarIndices: undefined,
+      combinations: undefined,
       scenarioRows: undefined,
     },
   };
@@ -93,15 +128,23 @@ export function getTestCaseDeduplicationKey(test: TestCase): string {
 }
 
 export function deduplicateTestCases(tests: TestCase[]): TestCase[] {
-  const seen = new Set<string>();
-  return tests.filter((test) => {
+  const seen = new Map<string, TestCase>();
+  for (const test of tests) {
     const key = getTestCaseDeduplicationKey(test);
-    if (seen.has(key)) {
-      return false;
+    const prior = seen.get(key);
+    if (!prior) {
+      seen.set(key, test);
+      continue;
     }
-    seen.add(key);
-    return true;
-  });
+    // Assertion failures and errors may select distinct expansions of the
+    // same authored input. Keep their union without running its transform twice.
+    const current = test.metadata?.__promptfoo?.combinations;
+    const saved = prior.metadata?.__promptfoo;
+    if (saved?.combinations && current) {
+      saved.combinations = { ...current, ...saved.combinations };
+    }
+  }
+  return [...seen.values()];
 }
 
 export function matchesProviderAndScenario(result: EvaluateResult, testCase: TestCase): boolean {
