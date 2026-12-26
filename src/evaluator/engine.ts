@@ -1757,13 +1757,13 @@ async function filterCompletedResumeSteps(
     if (!target) {
       continue;
     }
-    const planned = persistedInput(target.test);
     const saved = mapTestProviderRefs(row.testCase, retryProvider);
+    const source = saved?.metadata?.__promptfoo;
+    const planned = persistedInput(target.test, source?.beforeEachPending);
     invariant(
       saved && typeof saved === 'object' && typeof planned === 'object',
       'Cannot verify the recorded ERROR input. Existing errors were preserved.',
     );
-    const source = saved.metadata?.__promptfoo;
     const current = planned.metadata?.__promptfoo;
     const memberKeys: string[] = [
       ...(source?.expandedVarKeys ?? []),
@@ -1820,7 +1820,8 @@ function retryProvider(provider: unknown): unknown {
   return provider;
 }
 
-function persistedInput(testCase: AtomicTestCase) {
+function persistedInput(test: AtomicTestCase, beforeEachPending = false) {
+  const testCase = beforeEachPending ? (hookInputs.get(test) ?? test) : test;
   return mapTestProviderRefs(
     sanitizeForDbWithSecrets(serializeResultProviderRefs({ testCase }).testCase),
     retryProvider,
@@ -1907,7 +1908,6 @@ async function prepareRetrySteps(steps: RunEvalOptions[], prepared: Map<string, 
   for (const step of steps) {
     step.abortSignal?.throwIfAborted();
     if (step.testSuite?.extensions?.length) {
-      const original = step.test;
       const hook = withCacheNamespace(
         getRepeatCacheNamespace(step.repeatIndex, step.evaluateOptions),
         () => applyBeforeEach(step),
@@ -1915,7 +1915,7 @@ async function prepareRetrySteps(steps: RunEvalOptions[], prepared: Map<string, 
       try {
         await waitForRetryHook(step, hook);
         // An extension scoped to afterEach alone never prepared this row.
-        if (step.test !== original) {
+        if (hookInputs.has(step.test)) {
           prepared.set(getResultIndexKey(step), step);
         }
       } catch (error) {
@@ -1934,10 +1934,16 @@ async function prepareRetrySteps(steps: RunEvalOptions[], prepared: Map<string, 
   return byPair;
 }
 
+// A deadline can save either the authored input or the isolated hook result.
+const hookInputs = new WeakMap<AtomicTestCase, AtomicTestCase>();
+
 async function applyBeforeEach(step: RunEvalOptions) {
   const { test } = await runExtensionHook(step.testSuite?.extensions, 'beforeEach', {
     test: step.test,
   });
+  if (test !== step.test) {
+    hookInputs.set(test, step.test);
+  }
   step.test = test;
 }
 
@@ -2156,6 +2162,13 @@ function createStepError(
   latencyMs: number,
   error: string,
 ): EvaluateResult {
+  const { testCase } = serializeResultProviderRefs({ testCase: evalStep.test });
+  if (evalStep.testSuite?.extensions?.length && !hookInputs.has(evalStep.test)) {
+    testCase.metadata = {
+      ...testCase.metadata,
+      __promptfoo: { ...testCase.metadata?.__promptfoo, beforeEachPending: true },
+    };
+  }
   return {
     provider: {
       id: evalStep.provider.id(),
@@ -2180,7 +2193,7 @@ function createStepError(
       repeatIndex: evalStep.repeatIndex,
     }),
     testIdx: evalStep.testIdx,
-    testCase: serializeResultProviderRefs({ testCase: evalStep.test }).testCase,
+    testCase,
     promptId: evalStep.prompt.id || '',
   };
 }

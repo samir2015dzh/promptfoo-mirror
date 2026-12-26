@@ -37,6 +37,7 @@ export function getTestCaseDeduplicationKey(test: TestCase): string {
     __promptfoo: {
       ...test.metadata?.__promptfoo,
       expandedVarKeys: undefined,
+      beforeEachPending: undefined,
       selectedVarIndices: undefined,
       scenarioRows: undefined,
     },

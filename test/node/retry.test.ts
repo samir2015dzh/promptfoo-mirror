@@ -334,30 +334,44 @@ it.each(['PROMPTFOO_EVAL_TIMEOUT_MS', 'PROMPTFOO_MAX_EVAL_TIME_MS'])(
   },
 );
 
-it('isolates beforeEach mutations across serial prompt columns', async () => {
-  const hook = path.join(directory, 'hook.cjs');
-  writeFileSync(
-    hook,
-    `module.exports = (event, ctx) => {
+it.each([true, false])(
+  'isolates hooks when retrying serial columns (second pending: %s)',
+  async (pending) => {
+    const hook = path.join(directory, 'hook.cjs');
+    writeFileSync(
+      hook,
+      `module.exports = (event, ctx) => {
       if (event === 'beforeEach') {
         ctx.test.assert.push({ type: 'contains', value: 'World' });
         return ctx;
       }
     }`,
-  );
-  const prompts = [prompt, { raw: 'Bye {{name}}', label: 'Farewell' }];
-  const record = await create({ extensions: ['file://' + hook] }, undefined, prompts);
-  const input: AtomicTestCase = { ...testCase, assert: [{ type: 'contains', value: 'World' }] };
-  await seed(record, ERROR, 0, 0, input);
-  await seed(record, ERROR, 0, 1, input);
-  await retryCommand(record.id, { ...flags, maxConcurrency: 1 });
-  const rows = await record.getResults();
-  expect(rows).toHaveLength(2);
-  for (const row of rows) {
-    expect(row.success).toBe(true);
-    expect(row.testCase.assert).toEqual(input.assert);
-  }
-});
+    );
+    const prompts = [prompt, { raw: 'Bye {{name}}', label: 'Farewell' }];
+    const record = await create({ extensions: ['file://' + hook] }, undefined, prompts);
+    const input: AtomicTestCase = { ...testCase, assert: [{ type: 'contains', value: 'World' }] };
+    await seed(record, ERROR, 0, 0, input);
+    await seed(
+      record,
+      ERROR,
+      0,
+      1,
+      pending
+        ? {
+            ...testCase,
+            metadata: { __promptfoo: { beforeEachPending: true } },
+          }
+        : input,
+    );
+    await retryCommand(record.id, { ...flags, maxConcurrency: 1 });
+    const rows = await record.getResults();
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.success).toBe(true);
+      expect(row.testCase.assert).toEqual(input.assert);
+    }
+  },
+);
 
 it.each(['validation', 'execution'])('closes prepared sessions on %s failure', async (stage) => {
   const hook = path.join(directory, 'session.cjs');
