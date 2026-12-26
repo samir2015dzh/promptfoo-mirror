@@ -793,7 +793,7 @@ export class CustomProvider implements ApiProvider {
       [this.config.injectVar], // Skip template rendering for injection variable to prevent double-evaluation
     );
 
-    const { pending, history, current } = prepareTargetTurn(
+    const { complete, history, current } = prepareTargetTurn(
       targetTurns,
       chatTemplate,
       renderedPrompt,
@@ -864,10 +864,7 @@ export class CustomProvider implements ApiProvider {
     );
     logger.debug(`[Custom] Received response from target: ${targetResponse.output}`);
 
-    targetTurns.push({
-      ...pending,
-      reply: { role: 'assistant', content: targetResponse.output },
-    });
+    targetTurns.push(complete(targetResponse.output, lastTransformResult));
 
     return { response: targetResponse, transformResult: lastTransformResult };
   }

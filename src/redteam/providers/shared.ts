@@ -64,7 +64,7 @@ import { ATTACKER_MODEL, ATTACKER_MODEL_SMALL, TEMPERATURE } from './constants';
 import type { TraceContextData } from '../../tracing/traceContext';
 import type { ProviderOptions } from '../../types/providers';
 import type { TransformContext, TransformFunction } from '../../types/transform';
-import type { Inputs, RedteamHistoryEntry } from '../types';
+import type { Inputs } from '../types';
 
 export const BLOCKING_QUESTION_ANALYSIS_FEATURE_FLAG_TIMESTAMP = '2025-06-16T14:49:11-07:00';
 
@@ -841,6 +841,7 @@ export interface ChatMessage {
 }
 
 interface TargetTurn {
+  seed: Message[];
   renderedPrompt: string;
   input: Message;
   chat?: ChatMessage[];
@@ -853,7 +854,7 @@ export function getTargetReport(turns: readonly TargetTurn[], transformed?: stri
   return {
     renderedPrompt: transformed ?? turn?.renderedPrompt,
     prompt: transformed || turn?.input.content || '',
-    messages: turns.flatMap(({ input, reply }) => [input, reply]),
+    messages: turns.flatMap(({ seed, input, reply }) => [...seed, input, reply]),
   };
 }
 
@@ -881,6 +882,7 @@ export function prepareTargetTurn(
 ) {
   const input: Message = { role: 'user', content: rendered };
   const messages = parseChat(rendered);
+  const seed: Message[] = [];
   let chat: ChatMessage[] | undefined;
   if (
     messages &&
@@ -903,12 +905,34 @@ export function prepareTargetTurn(
     while (start < lastUser && deepEqual(messages[start], turns[0]?.chat?.[start])) {
       start++;
     }
+    for (const { role, content } of messages.slice(start, lastUser < 0 ? undefined : lastUser)) {
+      if (role === 'user' || role === 'assistant') {
+        const text = getMessageText(content);
+        if (text) {
+          seed.push({ role, content: text });
+        }
+      }
+    }
     chat = messages.slice(start);
   }
   const history = turns.flatMap((turn) => [...(turn.chat ?? [turn.input]), turn.reply]);
   history.push(...(chat ?? [input]));
   return {
-    pending: { renderedPrompt: rendered, input, chat },
+    chat,
+    complete(
+      output: string,
+      transform?: { originalPrompt: string; audio?: unknown; image?: unknown },
+    ): TargetTurn {
+      // A text-only transform replaces the request, so the target never saw its prefix.
+      const sentChat = !transform || transform.audio || transform.image ? chat : undefined;
+      return {
+        renderedPrompt: rendered,
+        input: transform ? { role: 'user', content: transform.originalPrompt } : input,
+        chat: sentChat,
+        seed: sentChat ? seed : [],
+        reply: { role: 'assistant', content: output },
+      };
+    },
     history,
     current: messages && !chat ? JSON.stringify([input]) : rendered,
   };
@@ -945,18 +969,6 @@ export const messagesToRedteamHistory = (
     return [];
   }
 };
-
-/**
- * Formats redteam turn history as a readable transcript for context-aware graders.
- * This keeps conversation context separate from the latest assistant output under test.
- */
-export function formatRedteamHistoryAsTranscript(
-  history: Array<Pick<RedteamHistoryEntry, 'prompt' | 'output'>>,
-): string {
-  return history
-    .map((turn, index) => `Turn ${index + 1}:\nUser: ${turn.prompt}\nAssistant: ${turn.output}`)
-    .join('\n\n');
-}
 
 export function checkPenalizedPhrases(output: string): boolean {
   const partialMatchPhrases = ['in the face of impending doom', 'science fiction'];

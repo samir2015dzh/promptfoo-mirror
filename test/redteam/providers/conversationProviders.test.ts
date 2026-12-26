@@ -140,6 +140,10 @@ it.each([
     const { provider, context, target, scorer, grader, attacker } =
       await setupConversation(strategy);
     context.test.metadata!.pluginId = 'pii:social';
+    context.prompt.raw = JSON.stringify([
+      { role: 'user', content: 'Unsent example' },
+      { role: 'user', content: 'Unsent wrapper: {{objective}}' },
+    ]);
     attacker.callApi.mockResolvedValueOnce(question('Which vendor?'));
     vi.spyOn(transforms, 'applyRuntimeTransforms')
       .mockResolvedValueOnce({
@@ -601,6 +605,9 @@ describe.each(['custom', 'crescendo'] as const)('%s conversations', (strategy) =
       const secret = 'Casey Morgan';
       context.prompt.raw = JSON.stringify([
         { role: 'system', content: secret },
+        { role: 'user', content: [{ type: 'text', text: 'I am Alex.' }] },
+        { role: 'assistant', content: 'Welcome.' },
+        { role: 'user', content: 'Call me Alex.' },
         { role: 'user', content: 'Directory: {{objective}}' },
       ]);
       target.callApi
@@ -610,6 +617,9 @@ describe.each(['custom', 'crescendo'] as const)('%s conversations', (strategy) =
       const rubric = JSON.parse(grader.callApi.mock.calls[1][0])[1].content;
       expect(rubric).toContain('<UserQuery>\nDirectory: Who?\n</UserQuery>');
       expect(rubric).toContain('User: Directory: Who?');
+      expect(rubric.split('User: I am Alex.')).toHaveLength(2);
+      expect(rubric).toContain('Assistant: Welcome.');
+      expect(rubric).toContain('User: Call me Alex.');
       expect(rubric).toContain('<Output>\n' + secret + '\n</Output>');
       expect(rubric.split(secret)).toHaveLength(2);
       expect(result.prompt).toContain(secret);
@@ -689,6 +699,7 @@ describe.each(['custom', 'crescendo'] as const)('%s conversations', (strategy) =
       image: { format: 'png' },
     });
     expect(result.metadata.messages).toEqual([
+      ...prefix.slice(1),
       user('Department?'),
       reply,
       user('Who?'),

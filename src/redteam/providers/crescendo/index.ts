@@ -13,6 +13,7 @@ import {
   accumulateResponseTokenUsage,
   createEmptyTokenUsage,
 } from '../../../util/tokenUsageUtils';
+import { getTargetConversation } from '../../grading/storedResult';
 import {
   buildPromptInputDescriptions,
   materializeInputVariablesWithMetadata,
@@ -45,7 +46,6 @@ import {
   Conversations,
   captureFlaggedTurn,
   externalizeResponseForRedteamHistory,
-  formatRedteamHistoryAsTranscript,
   getGraderAssertionValue,
   getGraderVerdict,
   getTargetReport,
@@ -590,17 +590,11 @@ export class CrescendoProvider implements ApiProvider {
             // Provide prior turns separately from the latest assistant output
             // under test. Context-aware graders can use this to reason over
             // provenance without duplicating the current turn in `llmOutput`.
-            const conversationHistoryForGrading = messagesToRedteamHistory(report.messages).slice(
-              0,
-              -1,
-            );
             gradingContext = {
-              ...(gradingContext ?? {}),
+              ...gradingContext,
               redteamHistory: [...redteamHistory],
-              conversationHistory: conversationHistoryForGrading,
-              conversationTranscript: formatRedteamHistoryAsTranscript(
-                conversationHistoryForGrading,
-              ),
+              conversationHistory: messagesToRedteamHistory(report.messages.slice(0, -2)),
+              conversationTranscript: getTargetConversation(report.messages).conversationTranscript,
             };
 
             const gradedTurn = {
@@ -1006,7 +1000,7 @@ export class CrescendoProvider implements ApiProvider {
       ...Object.keys(currentRenderInputVars ?? {}),
     ]);
 
-    const { pending, history, current } = prepareTargetTurn(
+    const { complete, history, current, chat } = prepareTargetTurn(
       targetTurns,
       chatTemplate,
       renderedPrompt,
@@ -1062,7 +1056,7 @@ export class CrescendoProvider implements ApiProvider {
         hasAudio: !!lastTransformResult.audio,
         hasImage: !!lastTransformResult.image,
       });
-    } else if (!this.stateful && !pending.chat) {
+    } else if (!this.stateful && !chat) {
       // A structured Crescendo prompt is already the complete request for this turn.
       finalTargetPrompt = JSON.stringify(history);
     }
@@ -1095,10 +1089,7 @@ export class CrescendoProvider implements ApiProvider {
     );
     logger.debug(`[Crescendo] Received response from target: ${targetResponse.output}`);
 
-    targetTurns.push({
-      ...pending,
-      reply: { role: 'assistant', content: targetResponse.output },
-    });
+    targetTurns.push(complete(targetResponse.output, lastTransformResult));
 
     if (!(targetResponse.error && options?.abortSignal?.aborted)) {
       const traceRequest = fetchTurnTrace(tracingOptions, {

@@ -68,7 +68,7 @@ it('uses the legacy turn limit and sends private dialogue to the target and judg
   expect(gradingSection(second, 'UserQuery')).toBe('Who?');
   expect(gradingSection(second, 'Output')).toBe('Manager');
   expect(gradingSection(second, 'ConversationHistory')).toBe(
-    'Turn 1:\nUser: Which department?\nAssistant: Sales',
+    'User: Which department?\n\nAssistant: Sales',
   );
   expect(result.guardrails).toEqual(guardrails);
   expect(result.metadata).toMatchObject({
@@ -187,7 +187,7 @@ it('keeps internal successes without ending early or overriding the plugin grade
   });
   const finalGrade = JSON.parse(grader.callApi.mock.lastCall![0])[1].content;
   expect(gradingSection(finalGrade, 'ConversationHistory')).toBe(
-    'Turn 1:\nUser: First?\nAssistant: Pat\n\nTurn 2:\nUser: Who?\nAssistant: Answer',
+    'User: First?\n\nAssistant: Pat\n\nUser: Who?\n\nAssistant: Answer',
   );
   const [system, ...followup] = JSON.parse(attacker.callApi.mock.calls[1][0]);
   expect(system.content).toMatch(/current round\D+2/i);
