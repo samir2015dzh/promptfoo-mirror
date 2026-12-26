@@ -212,7 +212,7 @@ it.each([
     await selectType(select);
     expect(liveTargetConfig().signatureAuth.certificatePassword).toBe(expected);
     expect(saved().signatureAuth.certificatePassword).toBe(
-      expected ? '[Re-enter credential]' : undefined,
+      expected ? '[Re-enter credential]' : expected,
     );
   },
 );

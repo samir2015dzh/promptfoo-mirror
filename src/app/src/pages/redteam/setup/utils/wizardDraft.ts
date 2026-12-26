@@ -41,7 +41,7 @@ function markMissing(original: unknown, saved: unknown, providerId?: unknown, in
         name === 'config' ? original.id : undefined,
         inVars || name === 'vars',
       );
-    } else if (value && !(name in saved) && !/[?&]|:\/\//.test(name)) {
+    } else if (value !== undefined && !(name in saved) && !/[?&]|:\/\//.test(name)) {
       // Browser cookies are intentionally session-only. Never restore a
       // scrubbed URL map key, which can itself carry a credential.
       if (providerId === 'browser' && name === 'cookies') {

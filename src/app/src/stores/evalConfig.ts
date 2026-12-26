@@ -41,9 +41,9 @@ export const DEFAULT_CONFIG: Partial<UnifiedConfig> = {
 const CREDENTIAL_TOKEN_PATTERN =
   /(?:^|_)(ssh_?key|id_?token|jwt_?token|x_?api_?key|json_?web_?token|api_?key|api_?secret|key|secret|token|password|passphrase|credential|signature|cookie|authorization|bearer)s?(?:_|$)/;
 
-// Field names whose value is always credential material (inline key/keystore
-// bytes), even when the name itself does not match the credential token regex.
+// Fields carrying inline keys, keystores or request headers.
 const INLINE_CREDENTIAL_MATERIAL_NAMES = new Set([
+  'anthropic_custom_headers',
   'certificate_content',
   'jks_content',
   'key_content',
@@ -74,8 +74,6 @@ const SAFE_TRACING_PROVIDER_HEADER_NAMES = new Set([
 const BARE_CREDENTIAL_PARAMETER_NAMES = new Set(['auth', 'passwd', 'pwd']);
 
 const NON_SECRET_CREDENTIAL_NAME_PATTERNS = [
-  /(?:^|_)api_bearer_token_envar$/,
-  /(?:^|_)api_key_envar$/,
   /(?:^|_)api_key_required$/,
   /(?:^|_)azure_token_scope$/,
   /^(?:budget|min_new|truncate_input)_tokens$/,
@@ -356,7 +354,16 @@ const scrubHttpBodyString = (body: string, templatePaths?: CredentialPaths): str
       return JSON.stringify(walkValue(parsed, 'body', new WeakSet<object>(), 0, templatePaths));
     }
   } catch {
-    // Handle non-JSON request bodies below.
+    // A template with unquoted substitutions may only become JSON at
+    // runtime. Fail closed if we cannot isolate a credential's value.
+    if (/^\s*[[{]/.test(body)) {
+      for (const [, name] of body.matchAll(/"([^"\r\n]+)"\s*:/g)) {
+        if (name.includes('\\') || looksLikeRequestCredentialParameter(name)) {
+          recordCredentialTemplatePaths(body, templatePaths);
+          return marker;
+        }
+      }
+    }
   }
 
   if (!body.includes('=')) {
@@ -462,6 +469,14 @@ const CREDENTIAL_ENV_SELECTOR_NAMES = new Set([
   'cf_aig_token_envar',
 ]);
 
+// Provider selectors may contain an environment name, never an inline secret.
+const isSafeEnvSelector = (parent: string | undefined, key: string, value: unknown) =>
+  (parent === undefined || parent === 'config') &&
+  CREDENTIAL_ENV_SELECTOR_NAMES.has(key) &&
+  typeof value === 'string' &&
+  /^[A-Za-z_][A-Za-z0-9_]*$/.test(value) &&
+  !looksLikeSecret(value);
+
 const collectCredentialEnvSelectors = (
   value: unknown,
   selectors: Set<string>,
@@ -566,7 +581,7 @@ const walkValue = (
     if (parentKey === 'request') {
       return scrubRawHttpRequest(value, templatePaths);
     }
-    if (parentKey === 'body') {
+    if (parentKey === 'body' || parentKey === 'messageTemplate') {
       return scrubHttpBodyString(value, templatePaths);
     }
     const scrubbedUrl = scrubProviderUrl(value, templatePaths);
@@ -620,9 +635,14 @@ const walkValue = (
     const record = value as Record<string, unknown>;
     // Mark body fields before JSON or multipart data is serialized.
     const missing = (key: string, field: unknown) =>
-      isHttpBody && templatePaths?.marker && field ? [[key, templatePaths.marker]] : [];
+      isHttpBody && templatePaths?.marker && field !== undefined
+        ? [[key, templatePaths.marker]]
+        : [];
+    // Empty credentials can intentionally mask server-provided values.
     const secretField = (key: string, field: unknown) =>
-      preserveCredentialTemplate(field, templatePaths) ? [[key, field]] : missing(key, field);
+      field === '' || field === null || preserveCredentialTemplate(field, templatePaths)
+        ? [[key, field]]
+        : missing(key, field);
 
     // HTTP multipart values are request-body content; credential field names
     // remove their value, while neutral fields still get body-string scrubbing.
@@ -653,14 +673,18 @@ const walkValue = (
     const isHeaders = normalizedParent === 'headers';
     const isQueryParams = normalizedParent === 'query_params';
     const isEnv = normalizedParent === 'env';
-    const declarations = isHttpBody && SCHEMA_MAPS.has(parentKey ?? '');
+    const declarations = SCHEMA_MAPS.has(parentKey ?? '');
 
     return Object.fromEntries(
       Object.entries(record).flatMap(([key, nestedValue]) => {
         const declaration = declarations && isSchemaDeclaration(nestedValue);
+        const normalizedKey = normalizeCredentialName(key);
+        if (!isHttpBody && isSafeEnvSelector(normalizedParent, normalizedKey, nestedValue)) {
+          return [[key, nestedValue]];
+        }
         // This credential selector is safe to persist only as a literal boolean.
         // Imported YAML can contain strings or nested values despite the TS type.
-        if (!declaration && normalizeCredentialName(key) === 'use_default_api_key') {
+        if (!declaration && normalizedKey === 'use_default_api_key') {
           if (typeof nestedValue === 'string') {
             recordCredentialTemplatePaths(nestedValue, templatePaths);
           }
@@ -1169,8 +1193,9 @@ const omitSensitiveEnv = (env: Partial<UnifiedConfig>['env']): Partial<UnifiedCo
   const filtered = Object.fromEntries(
     Object.entries(env).filter(
       ([key, value]) =>
-        !looksLikeCredential(key) &&
-        !(typeof value === 'string' && looksLikeCredentialValue(value)),
+        value === '' ||
+        (!looksLikeCredential(key) &&
+          !(typeof value === 'string' && looksLikeCredentialValue(value))),
     ),
   );
   return filtered as Partial<UnifiedConfig>['env'];
@@ -1181,7 +1206,7 @@ const omitNestedPath = (
   path: string[],
 ): Record<string, unknown> => {
   const [head, ...tail] = path;
-  if (!head || !hasOwn(record, head)) {
+  if (!head || !hasOwn(record, head) || record[head] === '') {
     return record;
   }
   if (tail.length === 0) {

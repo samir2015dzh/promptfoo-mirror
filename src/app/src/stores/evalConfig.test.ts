@@ -583,7 +583,21 @@ describe('evalConfig store', () => {
       expect(useStore.getState().getTestSuite()).toMatchObject({ providers: [provider], env });
       expect(savedConfig().env).toEqual({ REGION: 'west' });
       expect(savedConfig().providers[0].env).toEqual({ REGION: 'east' });
+      expect(savedConfig().providers[0].config).toEqual(provider.config);
       expect(localStorage.getItem('promptfoo')).not.toMatch(/provider-value|root-value/);
+    });
+
+    it('drops malformed selectors and never exempts selector names in HTTP data', () => {
+      expectSavedHttp(
+        {
+          cfAigTokenEnvar: 'Bearer inline-secret',
+          apiKeyEnvar: { value: 'inline-secret' },
+          apiBearerTokenEnvar: 'a'.repeat(64),
+          headers: { apiKeyEnvar: 'inline_secret' },
+          body: { cfAigTokenEnvar: 'inline_secret' },
+        },
+        { headers: {}, body: {} },
+      );
     });
 
     it('redacts URL credentials in provider strings, command-line options and sharing links', () => {

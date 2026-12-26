@@ -320,6 +320,33 @@ describe('useRedTeamConfig', () => {
     expect(getDraftCredentialError(useRedTeamConfig.getState().config)).toBeNull();
   });
 
+  it('preserves empty scoped credentials and template overrides that mask server keys', async () => {
+    const env = { OPENAI_API_KEY: '', NAMED: '', HEADER: '' };
+    const target = {
+      id: 'openai:chat:gateway',
+      env,
+      config: {
+        apiBaseUrl: 'https://gateway.example.test',
+        headers: { Authorization: '{{ env.HEADER }}' },
+      },
+    };
+    const provider = {
+      id: 'cloudflare-gateway:openai:example',
+      env,
+      config: { cfAigTokenEnvar: 'NAMED' },
+    };
+    const fields = { target, provider, env };
+    const { setFullConfig, config } = useRedTeamConfig.getState();
+    setFullConfig({ ...config, ...fields });
+    await useRedTeamConfig.persist.rehydrate();
+    const restored = useRedTeamConfig.getState().config;
+    expect(restored).toMatchObject(fields);
+    expect(getDraftCredentialError(restored)).toBeNull();
+    setFullConfig({ ...restored, provider: { ...provider, env: { NAMED: 'override-secret' } } });
+    expect(window.localStorage.getItem('redTeamConfig')).not.toContain('override-secret');
+    expect(getDraftCredentialError(readStoredConfig())).toMatch(/Load Config/);
+  });
+
   it('restores structured HTTP output schemas without requesting credentials for property names', () => {
     const schema = {
       $defs: { token: { type: 'string' } },
@@ -376,6 +403,23 @@ describe('useRedTeamConfig', () => {
     expect(readStoredConfig()).toEqual(saved);
   });
 
+  it.each([
+    {
+      id: 'websocket',
+      config: { messageTemplate: '{"token":"inline-secret","text":"{{prompt}}"}' },
+    },
+    { id: 'http', config: { body: '{"apiKey":"inline-secret","n":{{count}}}' } },
+    {
+      id: 'anthropic:messages:example',
+      config: {},
+      env: { ANTHROPIC_CUSTOM_HEADERS: 'X-Api-Key: inline-secret' },
+    },
+  ])('protects inline credentials in $id requests', (target) => {
+    useRedTeamConfig.getState().updateConfig('target', target);
+    expect(window.localStorage.getItem('redTeamConfig')).not.toContain('inline-secret');
+    expect(getDraftCredentialError(readStoredConfig())).toBeTruthy();
+  });
+
   it('requires re-entry for a variable referenced by an authentication header', () => {
     const { setFullConfig, config } = useRedTeamConfig.getState();
     setFullConfig({
@@ -408,6 +452,8 @@ describe('useRedTeamConfig', () => {
       'anthropic:messages:claude-example',
       { max_tokens: 4096, thinking: { type: 'enabled', budget_tokens: 2048 } },
     ],
+    ['cloudflare-gateway:openai:example', { cfAigTokenEnvar: 'PROJECT_AUTH' }],
+    ['google:example', { responseSchema: { properties: { password: { type: 'STRING' } } } }],
     ['watsonx:example', { minNewTokens: 32, truncateInputTokens: 512 }],
     ['vertex:gemini-example', { projectId: 'example', credentials: 'file://service-account.json' }],
     ['http', { url: 'https://example.test/api', tls: { keyInputType: 'path', keyPath: '/key' } }],
