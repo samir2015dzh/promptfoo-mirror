@@ -1081,6 +1081,7 @@ async function selectScenarioTests(
   suite: TestSuite & { tests: TestCase[]; scenarios: Scenario[]; defaultTest: TestCase },
   filters: FilterOptions,
   selection: ConfigOptions['testSelection'],
+  prepared: WeakMap<TestCase, TestCase['vars']>,
 ) {
   const scenarios: Scenario[] = suite.scenarios.map((scenario) => ({ ...scenario, tests: [] }));
   const scope: { group: Scenario; data: Scenario['config'][number] }[] = [];
@@ -1107,42 +1108,31 @@ async function selectScenarioTests(
 
   const { metadata, pattern, ...report } = filters;
   const eligible = new Set(await filterTests({ ...suite, tests: rows }, { metadata, pattern }));
-  const defaults = suite.defaultTest;
-  // Keep excluded definitions for disambiguation without expanding their files,
-  // loading their providers, or executing their transforms.
-  async function prepareReportTests(legacy: boolean) {
-    const expanded: TestCase[] = [];
-    for (const test of rows) {
-      const active = eligible.has(test);
-      const data = scope[test.metadata?.__promptfoo?.scenarioIndex]?.data;
-      const options = { ...defaults.options, ...data?.options, ...test.options };
-      // Current reports identify transformed rows by their authored inputs.
-      // Only old scenario exports with just rendered values need a transform here.
-      if (suite.extensions?.length || (options.transformVars && (!legacy || !data || !active))) {
-        expanded.push(test);
-        continue;
-      }
-      const merged = { ...test, vars: { ...defaults.vars, ...data?.vars, ...test.vars }, options };
-      if (!active) {
-        expanded.push({ ...test, vars: merged.vars });
-        continue;
-      }
-      if (options.transformVars) {
-        await applyInputTransform(merged, options.transformVars);
-        merged.metadata = {
-          ...test.metadata,
-          __promptfoo: { ...test.metadata?.__promptfoo, varsTransformed: true },
-        };
-      }
-      for (const vars of getTestVarCombinations(merged, 'match')) {
-        expanded.push({ ...test, metadata: merged.metadata, vars });
-      }
+  // Match rendered inputs without replacing the authored definition used for
+  // persistence and retries. Only legacy scenario reports need an eager transform.
+  async function prepareReportTest(test: TestCase, merged: TestCase, legacy: boolean) {
+    const data = scope[test.metadata?.__promptfoo?.scenarioIndex]?.data;
+    const options = { ...suite.defaultTest.options, ...data?.options, ...test.options };
+    if (
+      !eligible.has(test) ||
+      suite.extensions?.length ||
+      (options.transformVars && (!legacy || !data))
+    ) {
+      return;
     }
-    return expanded;
+    merged.options = options;
+    if (prepared.has(test)) {
+      merged.vars = prepared.get(test);
+    } else if (options.transformVars) {
+      merged.vars = clone(merged.vars);
+      await applyInputTransform(merged, options.transformVars);
+      prepared.set(test, merged.vars);
+    }
+    return getTestVarCombinations(merged, 'match');
   }
-  const source = { ...suite, tests: rows, prepareReportTests };
+  const source = { ...suite, tests: rows, prepareReportTest, prepared };
   const selected = selection
-    ? restoreTestSelection(selection.source === 'report' ? await prepareReportTests(false) : rows, [
+    ? restoreTestSelection(rows, [
         ...(selection.tests ?? []),
         ...(selection.scenarios ?? []).flatMap((s, i) => {
           if (s.tests[0]?.metadata?.__promptfoo?.scenarioRows && scenarios[i]) {
@@ -1449,6 +1439,7 @@ async function resolveLoadedConfig(
       }
     }
 
+    const prepared = new WeakMap<TestCase, TestCase['vars']>();
     let hookInputs: Scenario[] | undefined;
     if (selection ? selection.source !== 'configured' : resultFilters || cmdObj.filterMetadata) {
       const suite = {
@@ -1476,6 +1467,7 @@ async function resolveLoadedConfig(
             suite,
             { ...resultFilters, metadata: cmdObj.filterMetadata, pattern: cmdObj.filterPattern },
             selection,
+            prepared,
           ),
       ));
     }
@@ -1526,6 +1518,17 @@ async function resolveLoadedConfig(
       });
       scenario.tests = await Promise.all(
         filteredTests.map((test) => {
+          const vars = prepared.get(test);
+          if (vars) {
+            test = {
+              ...test,
+              vars: { ...vars, ...extractRuntimeVars(test.vars) },
+              metadata: {
+                ...test.metadata,
+                __promptfoo: { ...test.metadata?.__promptfoo, varsTransformed: true },
+              },
+            };
+          }
           const rows = test.metadata?.__promptfoo?.scenarioRows;
           return rows && !Object.keys(rows).length
             ? test
