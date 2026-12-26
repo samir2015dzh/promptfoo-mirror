@@ -1080,7 +1080,6 @@ async function selectScenarioTests(
   suite: TestSuite & { tests: TestCase[]; scenarios: Scenario[]; defaultTest: TestCase },
   filters: FilterOptions,
   selection: ConfigOptions['testSelection'],
-  resolveProvider: (test: TestCase) => Promise<TestCase>,
 ) {
   const scenarios: Scenario[] = suite.scenarios.map((scenario) => ({ ...scenario, tests: [] }));
   const scope: { group: Scenario; data: Scenario['config'][number] }[] = [];
@@ -1106,9 +1105,8 @@ async function selectScenarioTests(
   // loading their providers, or executing their transforms.
   async function prepareReportTests(legacy: boolean) {
     const expanded: TestCase[] = [];
-    for (const row of rows) {
-      const active = eligible.has(row);
-      const test = active && !selection && row.provider ? await resolveProvider(row) : row;
+    for (const test of rows) {
+      const active = eligible.has(test);
       const data = scope[test.metadata?.__promptfoo?.scenarioIndex]?.data;
       const options = { ...defaults.options, ...data?.options, ...test.options };
       // Current reports identify transformed rows by their authored inputs.
@@ -1382,20 +1380,9 @@ async function resolveLoadedConfig(
     runtimeEnv,
     false,
   );
-  // The runtime ID of a file-backed provider can differ from its configured
-  // path. Use the instance for matching and execution, the declaration for replay.
-  const declarations = new Map<TestCase['provider'], TestCase['provider']>();
-  async function resolveProvider(test: TestCase) {
-    const parsed = await readTest(test, basePath, false, runtimeEnv);
-    if (isApiProvider(parsed.provider) && !isApiProvider(test.provider)) {
-      declarations.set(parsed.provider, test.provider);
-    }
-    return parsed;
-  }
+  // Executable configs can supply live providers containing credentials.
   function replayable(test: TestCase) {
-    return isApiProvider(test.provider)
-      ? { ...test, provider: declarations.get(test.provider) }
-      : test;
+    return isApiProvider(test.provider) ? { ...test, provider: undefined } : test;
   }
 
   let parsedScenarios: Scenario[] | undefined;
@@ -1466,7 +1453,6 @@ async function resolveLoadedConfig(
             suite,
             { ...resultFilters, metadata: cmdObj.filterMetadata, pattern: cmdObj.filterPattern },
             selection,
-            resolveProvider,
           ),
       ));
     }
@@ -1527,7 +1513,7 @@ async function resolveLoadedConfig(
         config.extensions?.length ||
         parsedDefaultTest?.options?.transformVars ||
         scenario.config.some((data) => data.options?.transformVars) ||
-        scenario.tests.some((test) => test.options?.transformVars)
+        scenario.tests.some((test) => test.provider || test.options?.transformVars)
       ) {
         scenario.tests.forEach(markSourceTest);
       }
@@ -1544,6 +1530,7 @@ async function resolveLoadedConfig(
   for (const [sourceTestIndex, test] of parsedTests.entries()) {
     if (
       config.extensions?.length ||
+      test.provider ||
       test.options?.transformVars ||
       parsedDefaultTest?.options?.transformVars
     ) {
