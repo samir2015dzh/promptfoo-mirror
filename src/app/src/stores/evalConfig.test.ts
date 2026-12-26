@@ -1008,6 +1008,36 @@ describe('evalConfig store', () => {
       expect(localStorage.getItem('promptfoo')).not.toMatch(/mcp-password|-secret/);
     });
 
+    it('preserves tool declarations inside HTTP bodies while scrubbing tool and MCP credentials', () => {
+      const parameters = {
+        type: 'object',
+        properties: { password: { type: 'string' }, useDefaultApiKey: { type: 'boolean' } },
+      };
+      const tool = { type: 'function', function: { name: 'login', parameters } };
+      const mcp = { type: 'mcp', server_url: 'https://example.test/mcp' };
+      expectSavedHttp(
+        {
+          body: {
+            tools: [
+              { ...tool, apiKey: 'secret' },
+              { ...mcp, authorization: 'secret', headers: privateHeaders },
+            ],
+            schema: { password: 'secret' },
+            parameters: {
+              properties: { password: 'secret', token: { type: 'bearer', value: 'secret' } },
+            },
+          },
+        },
+        {
+          body: {
+            tools: [tool, { ...mcp, headers: publicHeaders }],
+            schema: {},
+            parameters: { properties: {} },
+          },
+        },
+      );
+    });
+
     it('removes authorization from a draft containing a single MCP tool object', () => {
       const tool = { type: 'mcp', server_label: 'lookup', server_url: 'https://example.test/mcp' };
       const authorized = { ...tool, authorization: 'Bearer inline-secret' };

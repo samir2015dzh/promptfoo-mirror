@@ -320,6 +320,20 @@ describe('useRedTeamConfig', () => {
     expect(getDraftCredentialError(useRedTeamConfig.getState().config)).toBeNull();
   });
 
+  it('restores structured HTTP output schemas without requesting credentials for property names', () => {
+    const schema = {
+      $defs: { token: { type: 'string' } },
+      properties: { password: { $ref: '#/$defs/token' }, authorization: false },
+    };
+    const body = JSON.stringify({
+      response_format: { type: 'json_schema', json_schema: { schema } },
+    });
+    useRedTeamConfig.getState().updateConfig('target', { id: 'http', config: { body } });
+    const saved = readStoredConfig();
+    expect(saved.target.config.body).toBe(body);
+    expect(getDraftCredentialError(saved)).toBeNull();
+  });
+
   it('keeps literal text distinct from a missing raw header and JSON credential', () => {
     const request =
       'POST / HTTP/1.1\r\nAuthorization: Bearer body-secret\r\n\r\n[{"text":"[REDACTED]","apiKey":"body-secret"}]';

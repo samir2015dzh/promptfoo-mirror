@@ -526,6 +526,27 @@ const omitOpaqueToolCredentials = (tool: unknown, templatePaths?: Set<string>): 
   };
 };
 
+// HTTP body names like "schema" and "tools" are not safe to skip wholesale.
+// Exempt only declaration names; their contents still go through the walker.
+const SCHEMA_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions']);
+const isSchemaDeclaration = (value: unknown) => {
+  if (!isRecord(value) || hasOwn(value, 'value')) {
+    return typeof value === 'boolean';
+  }
+  if (hasOwn(value, 'type')) {
+    const types = Array.isArray(value.type) ? value.type : [value.type];
+    return types.every(
+      (type) =>
+        typeof type === 'string' &&
+        /^(array|boolean|integer|null|number|object|string)$/i.test(type),
+    );
+  }
+  return (
+    Object.keys(value).length === 0 ||
+    ['$ref', 'anyOf', 'oneOf', 'allOf', 'properties', 'enum'].some((key) => hasOwn(value, key))
+  );
+};
+
 /**
  * Redacts credentials while cloning one persisted configuration subtree.
  *
@@ -632,12 +653,14 @@ const walkValue = (
     const isHeaders = normalizedParent === 'headers';
     const isQueryParams = normalizedParent === 'query_params';
     const isEnv = normalizedParent === 'env';
+    const declarations = isHttpBody && SCHEMA_MAPS.has(parentKey ?? '');
 
     return Object.fromEntries(
       Object.entries(record).flatMap(([key, nestedValue]) => {
+        const declaration = declarations && isSchemaDeclaration(nestedValue);
         // This credential selector is safe to persist only as a literal boolean.
         // Imported YAML can contain strings or nested values despite the TS type.
-        if (normalizeCredentialName(key) === 'use_default_api_key') {
+        if (!declaration && normalizeCredentialName(key) === 'use_default_api_key') {
           if (typeof nestedValue === 'string') {
             recordCredentialTemplatePaths(nestedValue, templatePaths);
           }
@@ -653,7 +676,7 @@ const walkValue = (
               ? looksLikeRequestCredentialParameter(key)
               : looksLikeCredential(key);
         if (
-          credential ||
+          (credential && !declaration) ||
           (isApiKeyAuth && key === 'value') ||
           (isEnv && credentialEnvSelectors?.has(key))
         ) {
@@ -664,7 +687,7 @@ const walkValue = (
             key,
             walkValue(
               nestedValue,
-              key,
+              declaration ? undefined : key,
               seen,
               depth + 1,
               templatePaths,
