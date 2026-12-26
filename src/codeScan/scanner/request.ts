@@ -166,14 +166,12 @@ export async function executeScanRequestWithRetry(
       attempts: 0,
       maxAttempts: 7,
       status: 'Server busy',
-      waitStatus: 'Server busy',
     },
     {
       message: 'MCP error -32001: Request timed out',
       attempts: 0,
       maxAttempts: 2,
-      status: 'Code scan timed out waiting for repository access',
-      waitStatus: 'Repository access timed out',
+      status: 'Repository access timed out',
     },
   ];
 
@@ -195,19 +193,12 @@ export async function executeScanRequestWithRetry(
       // Exponential backoff with jitter: base * 2^(per-policy attempt) * (0.7 to 1.3)
       const delay = BASE_DELAY_MS * Math.pow(2, policy.attempts - 1) * (0.7 + 0.6 * Math.random());
 
-      logger.debug(
-        `${policy.status}, retrying in ${Math.round(delay / 1000)}s (attempt ${policy.attempts}/${policy.maxAttempts})`,
-      );
-
-      // Update spinner during retry wait (abort-aware)
+      const status = `${policy.status}, retrying in ${Math.round(delay / 1000)}s`;
+      logger.debug(`${status} (attempt ${policy.attempts}/${policy.maxAttempts})`);
       if (spinner) {
-        const originalText = spinner.text;
-        spinner.text = `${policy.waitStatus}, retrying in ${Math.round(delay / 1000)}s...`;
-        await sleepWithAbort(delay, options.abortController.signal);
-        spinner.text = originalText;
-      } else {
-        await sleepWithAbort(delay, options.abortController.signal);
+        spinner.text = `${status}...`;
       }
+      await sleepWithAbort(delay, options.abortController.signal);
     }
   }
 }

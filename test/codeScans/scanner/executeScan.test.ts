@@ -611,14 +611,17 @@ describe('request lifecycle', () => {
 
   it('allows six capacity retries and one MCP timeout in the same scan', async () => {
     errors.push(capacity, capacity, timeout, capacity, capacity, capacity, capacity);
-    const listenersDuringBackoff: string[][] = [];
-    vi.spyOn(time, 'sleepWithAbort').mockImplementation(async () => {
-      listenersDuringBackoff.push(pendingOutcomes());
+    const spinner = ora({ isEnabled: false });
+    vi.spyOn(output, 'createSpinner').mockReturnValue(spinner);
+    const backoff = vi.spyOn(time, 'sleepWithAbort').mockImplementation(async () => {
+      expect(spinner.text).toContain('retrying');
+      expect(pendingOutcomes()).toEqual([]);
     });
     await scan();
     expect(result()).toEqual(clear);
     expect(submit).toHaveBeenCalledTimes(8);
-    expect(listenersDuringBackoff).toEqual(Array(7).fill([]));
+    expect(backoff).toHaveBeenCalledTimes(7);
+    expect(spinner.text).toBe('Scanning...');
     expect(signals.flatMap(scanHandlers)).toEqual([]);
   });
 
