@@ -8,6 +8,7 @@ import { getEnvBool } from '../../envars';
 import logger from '../../logger';
 import { createOpenAiTextProvider } from '../../providers/openai/responses';
 import { PromptfooChatCompletionProvider } from '../../providers/promptfoo';
+import { parseChatPrompt } from '../../providers/shared';
 import {
   createProviderRateLimitOptions,
   getProviderCallExecutionContext,
@@ -849,7 +850,7 @@ interface TargetTurn {
 
 /** Keep the full request for display, but never attribute trusted instructions to the user. */
 export function getTargetReport(turns: readonly TargetTurn[], transformed?: string) {
-  const turn = turns.at(-1);
+  const turn = turns[turns.length - 1];
   return {
     renderedPrompt: transformed ?? turn?.renderedPrompt,
     prompt: transformed || turn?.input.content || '',
@@ -857,30 +858,19 @@ export function getTargetReport(turns: readonly TargetTurn[], transformed?: stri
   };
 }
 
-function parseChat(value?: string): ChatMessage[] | undefined {
-  if (!value?.trimStart().startsWith('[')) {
+/** Recognize any role-bearing array the target might interpret, even mixed or partial messages. */
+function parseChat(value = ''): ChatMessage[] | undefined {
+  const start = value.trimStart();
+  if (!start.startsWith('[') && !start.startsWith('- role:')) {
     return undefined;
   }
   try {
-    const messages = JSON.parse(value);
-    if (
-      Array.isArray(messages) &&
-      messages.length > 0 &&
-      messages.every(
-        (message) =>
-          typeof message?.role === 'string' &&
-          (typeof message.content === 'string' ||
-            Array.isArray(message.content) ||
-            (message.role === 'assistant' &&
-              message.content == null &&
-              Array.isArray(message.tool_calls) &&
-              message.tool_calls.length > 0)),
-      )
-    ) {
+    const messages = parseChatPrompt<unknown>(value, undefined);
+    if (Array.isArray(messages) && messages.some((m) => typeof m?.role === 'string')) {
       return messages;
     }
   } catch {
-    // Bracketed text is also a valid plain prompt.
+    // A template with unresolved expressions may not be valid until it is rendered.
   }
   return undefined;
 }
@@ -899,8 +889,8 @@ export function prepareTargetTurn(
     messages.length === template.messages.length &&
     messages.every(
       (message, i) =>
-        message.role === template.messages[i].role &&
-        ['user', 'assistant', 'system', 'developer', 'tool', 'function'].includes(message.role) &&
+        ['user', 'assistant', 'system', 'developer', 'tool', 'function'].includes(message?.role) &&
+        message.role === template.messages[i]?.role &&
         // Dynamic renderers can splice attacker-supplied messages into the same roles.
         (!template.dynamic || message.role === 'user' || deepEqual(message, template.messages[i])),
     )
