@@ -390,9 +390,14 @@ describe('interactive hosted share', () => {
     expect(await uploads()).toEqual([]);
   });
 
-  it('does not save an unscoped credential', async () => {
-    send.mockResolvedValueOnce(Response.json({ ...identity, tokenScope: { type: 'org-wide' } }));
+  it.each([
+    ['unscoped', JSON.stringify({ ...identity, tokenScope: { type: 'org-wide' } })],
+    ['malformed', token],
+  ])('rejects %s identity responses without exposing them', async (_, body) => {
+    send.mockResolvedValueOnce(new Response(body));
     await share();
+    expect(messages('error')).toContain('Could not verify the project');
+    expect(messages('error')).not.toContain(token);
     expect(cloudConfig.isEnabled()).toBe(false);
     expect(await uploads()).toEqual([]);
   });
