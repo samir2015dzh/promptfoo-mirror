@@ -92,7 +92,8 @@ export function expansionId(inputs: Vars | undefined, expanded: Vars | undefined
 // Preserve the identity of an expanded tuple even if a transform reorders
 // values or beforeEach rewrites variables. Repeated identical tuples stay distinct.
 export function identifyExpansions(test: TestCase, inputs: (Vars | undefined)[]) {
-  if (test.metadata?.__promptfoo?.sourceTestIndex === undefined) {
+  const internal = test.metadata?.__promptfoo;
+  if (inputs.length <= 1 && internal?.sourceTestIndex === undefined && !internal?.combinations) {
     return [];
   }
   const counts = new Map<string, number>();
@@ -171,13 +172,16 @@ export function matchesProviderAndScenario(result: EvaluateResult, testCase: Tes
   return !testProviderId || !resultProviderId || testProviderId === resultProviderId;
 }
 
-export function resultIsForTestCase(result: EvaluateResult, testCase: TestCase): boolean {
+export function resultIsForTestCase(
+  result: EvaluateResult,
+  testCase: TestCase,
+  inputs = [testCase.vars],
+): boolean {
   if (!matchesProviderAndScenario(result, testCase)) {
     return false;
   }
   // Filter out runtime variables like _conversation and sessionId when matching.
   // These are added by multi-turn providers during evaluation but shouldn't affect test matching.
   const resultVars = filterRuntimeVars(result.vars);
-  const testVars = filterRuntimeVars(testCase.vars);
-  return varsMatch(testVars, resultVars);
+  return inputs.some((vars) => varsMatch(filterRuntimeVars(vars), resultVars));
 }

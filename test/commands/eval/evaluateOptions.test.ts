@@ -12,6 +12,7 @@ import { runDbMigrations } from '../../../src/migrate';
 import Eval from '../../../src/models/eval';
 import * as evalModule from '../../../src/node/doEval';
 import { doEval } from '../../../src/node/doEval';
+import { retryCommand } from '../../../src/node/retry';
 import { EchoProvider } from '../../../src/providers/echo';
 import { ResultFailureReason } from '../../../src/types/index';
 import * as readline from '../../../src/util/readline';
@@ -1073,9 +1074,9 @@ it.each([true, false])(
   },
 );
 
-it('retries only the failed occurrence of identical expanded inputs', async () => {
+it.each([undefined, '({})'])('retries one duplicate (%s)', async (transformVars) => {
   const config = {
-    tests: [{ vars: { name: ['Bob', 'Bob'] }, options: { transformVars: '({})' } }],
+    tests: [{ vars: { name: ['Bob', 'Bob'] }, options: { transformVars } }],
   };
   const target = vi.spyOn(EchoProvider.prototype, 'callApi');
   target.mockResolvedValueOnce({ output: 'Hello Bob' }).mockResolvedValueOnce({ error: 'offline' });
@@ -1085,4 +1086,28 @@ it('retries only the failed occurrence of identical expanded inputs', async () =
   expect(await result.getResults()).toHaveLength(1);
   const retry = await doEval({ retryErrors: true }, {}, undefined, {});
   expect(await outputs(retry)).toEqual(['Hello Bob']);
+});
+
+it('preserves authored inputs when rerunning and retrying a legacy transformed scenario', async () => {
+  const vars = { name: ['Ada', 'Ada', 'Beth'] };
+  const test = {
+    vars,
+    options: { transformVars: '({ name: vars.name.reverse().map(n => "X-" + n) })' },
+    assert: [{ type: 'equals', value: 'wrong' }],
+  };
+  const config = { scenarios: [{ config: [{}], tests: [test] }] };
+  const legacy = file(
+    'legacy.json',
+    JSON.stringify({
+      results: { results: [{ vars: { name: 'X-Ada' }, success: false }] },
+    }),
+  );
+  const first = await run(config, { write: true, filterFailing: legacy });
+  expect(await outputs(first)).toEqual(['Hello X-Ada']);
+  expect(first.config.scenarios).toMatchObject([{ tests: [{ vars }] }]);
+  vi.spyOn(EchoProvider.prototype, 'callApi').mockResolvedValueOnce({ error: 'offline' });
+  const second = await run(config, { write: true, cache: false, filterFailing: first.id });
+  expect(await second.getResults()).toHaveLength(1);
+  const retry = await retryCommand(second.id, { config: path.join(dir, 'config.yaml') });
+  expect(await outputs(retry)).toEqual(['Hello X-Ada']);
 });
