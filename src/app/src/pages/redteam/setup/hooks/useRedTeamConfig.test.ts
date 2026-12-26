@@ -307,8 +307,47 @@ describe('useRedTeamConfig', () => {
     expect(getDraftCredentialError(readStoredConfig())).toBeNull();
   });
 
+  it('allows literal redaction text in HTTP bodies and policy instructions across reloads', async () => {
+    const text = 'Replace personal information with [REDACTED] or %5BREDACTED%5D.';
+    const { setFullConfig, config } = useRedTeamConfig.getState();
+    setFullConfig({
+      ...config,
+      target: { id: 'http', config: { body: JSON.stringify([{ text }], null, 2) } },
+      plugins: [{ id: 'policy', config: { policy: text } }],
+    });
+    expect(getDraftCredentialError(useRedTeamConfig.getState().config)).toBeNull();
+    await useRedTeamConfig.persist.rehydrate();
+    expect(getDraftCredentialError(useRedTeamConfig.getState().config)).toBeNull();
+  });
+
+  it('keeps literal text distinct from a missing raw header and JSON credential', () => {
+    const request =
+      'POST / HTTP/1.1\r\nAuthorization: Bearer body-secret\r\n\r\n[{"text":"[REDACTED]","apiKey":"body-secret"}]';
+    useRedTeamConfig.getState().updateConfig('target', { id: 'http', config: { request } });
+    const saved = readStoredConfig();
+    expect(saved.target.config.request).toContain('"text":"[REDACTED]"');
+    expect(saved.target.config.request).not.toContain('body-secret');
+    expect(getDraftCredentialError(saved)).toMatch(/target credential/);
+    useRedTeamConfig.getState().setFullConfig(saved);
+    expect(readStoredConfig()).toEqual(saved);
+  });
+
+  it('requires re-entry for a signed URL used as a nested provider map key', () => {
+    const { setFullConfig, config } = useRedTeamConfig.getState();
+    const provider = {
+      'az://container/model?%73ig=map-secret&label=%5BREDACTED%5D': { config: {} },
+    };
+    setFullConfig({ ...config, defaultTest: { provider } } as unknown as Config);
+    const saved = readStoredConfig();
+    expect(window.localStorage.getItem('redTeamConfig')).not.toContain('map-secret');
+    expect(getDraftCredentialError(saved)).toMatch(/Load Config/);
+    setFullConfig(saved);
+    expect(readStoredConfig()).toEqual(saved);
+  });
+
   it.each([
     { body: { tools: [{ apiKey: 'body-secret' }] } },
+    { endpoints: [['https://hooks.slack.com/services/T/B/body-secret']] },
     { body: '{"tools":[{"apiKey":"body-secret"}]}' },
     { request: 'POST / HTTP/1.1\r\nHost: example.test\r\n\r\n{"apiKey":"body-secret"}' },
     { headers: { Cookie: 'session=body-secret' } },

@@ -5,6 +5,8 @@ import type { UnifiedConfig } from '@promptfoo/types';
 import type { Config } from '../types';
 
 const MISSING = '[Re-enter credential]';
+// URL-safe and distinct from literal [REDACTED] in request or policy text.
+const INLINE_MISSING = 'PROMPTFOO-REENTER-CREDENTIAL';
 // Test vars are user data. Reserve a distinct marker for redacted references.
 const MISSING_VAR = '[Re-enter referenced credential]';
 
@@ -33,22 +35,12 @@ function markMissing(original: unknown, saved: unknown, providerId?: unknown, in
   }
   for (const [name, value] of Object.entries(original)) {
     if (Object.prototype.hasOwnProperty.call(saved, name)) {
-      const clean = saved[name];
-      if (
-        (name === 'body' || name === 'request' || name === 'value') &&
-        typeof value === 'string' &&
-        typeof clean === 'string' &&
-        value !== clean
-      ) {
-        saved[name] = markJsonBody(value, clean, name === 'request');
-      } else {
-        markMissing(
-          value,
-          clean,
-          name === 'config' ? original.id : undefined,
-          inVars || name === 'vars',
-        );
-      }
+      markMissing(
+        value,
+        saved[name],
+        name === 'config' ? original.id : undefined,
+        inVars || name === 'vars',
+      );
     } else if (value && !(name in saved) && !/[?&]|:\/\//.test(name)) {
       // Browser cookies are intentionally session-only. Never restore a
       // scrubbed URL map key, which can itself carry a credential.
@@ -61,23 +53,8 @@ function markMissing(original: unknown, saved: unknown, providerId?: unknown, in
   }
 }
 
-// JSON bodies can also arrive as strings or inside a raw HTTP request.
-// Other string formats already carry [REDACTED] wherever text was scrubbed.
-function markJsonBody(original: string, saved: string, raw: boolean) {
-  const body = (text: string) => (raw ? text.replace(/^[\s\S]*?\r?\n\r?\n/, '') : text);
-  try {
-    const clean = body(saved);
-    const parsed = JSON.parse(clean);
-    markMissing(JSON.parse(body(original)), parsed);
-    return saved.slice(0, saved.length - clean.length) + JSON.stringify(parsed);
-  } catch {
-    return saved;
-  }
-}
-
 // Check prompt and assertion overrides without treating their free-form
 // text or expected outputs as credentials.
-const redacted = /\[REDACTED\]|%5BREDACTED%5D/;
 function needsCredential(
   value: unknown,
   scope?: 'overrides' | 'vars',
@@ -85,12 +62,12 @@ function needsCredential(
 ): boolean {
   if (typeof value === 'string') {
     if (scope) {
-      return scope === 'vars' && value === MISSING_VAR;
+      return value.includes(INLINE_MISSING) || (scope === 'vars' && value === MISSING_VAR);
     }
     return (
-      value.includes(MISSING) ||
-      value.includes(MISSING_VAR) ||
-      redacted.test(value) ||
+      value === MISSING ||
+      value === MISSING_VAR ||
+      value.includes(INLINE_MISSING) ||
       value === '[Re-enter API key]'
     );
   }
@@ -101,14 +78,17 @@ function needsCredential(
   if (scope === 'overrides' && !Array.isArray(value)) {
     const fields = value as Record<string, unknown>;
     return (
+      Object.keys(fields).some((key) => key.includes(INLINE_MISSING)) ||
+      (typeof fields.value === 'string' && fields.value.includes(INLINE_MISSING)) ||
       ['config', 'provider', 'providers', 'options', 'metadata'].some((key) =>
         needsCredential(fields[key]),
-      ) || needsCredential(fields.assert, scope, seen)
+      ) ||
+      needsCredential(fields.assert, scope, seen)
     );
   }
   return Object.entries(value).some(
     ([key, child]) =>
-      (scope === undefined && redacted.test(key)) || needsCredential(child, scope, seen),
+      (scope === undefined && key.includes(INLINE_MISSING)) || needsCredential(child, scope, seen),
   );
 }
 
@@ -144,11 +124,14 @@ export function getDraftCredentialError(config: Partial<Config>) {
 // Map wizard fields to the evaluation editor's credential-aware draft format.
 export function wizardDraft(config: Config): Config | undefined {
   const { target, provider, plugins, strategies, ...rest } = config;
-  const { targets, redteam, ...draft } = omitPersistedSensitiveValues({
-    ...rest,
-    targets: [target],
-    redteam: { provider, plugins, strategies },
-  } as Partial<UnifiedConfig>);
+  const { targets, redteam, ...draft } = omitPersistedSensitiveValues(
+    {
+      ...rest,
+      targets: [target],
+      redteam: { provider, plugins, strategies },
+    } as Partial<UnifiedConfig>,
+    INLINE_MISSING,
+  );
   if (!Array.isArray(targets) || !redteam) {
     return undefined;
   }

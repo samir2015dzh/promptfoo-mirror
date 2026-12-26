@@ -1673,7 +1673,7 @@ export const useRedTeamConfig = create<RedTeamConfigState>()(
     }),
     {
       name: 'redTeamConfig',
-      version: 2,
+      version: 3,
       partialize: persistDraft,
       migrate: (stored) => persistDraft(stored as WizardDraft),
       onRehydrateStorage: () => (state) => {

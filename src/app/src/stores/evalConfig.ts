@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
   looksLikeSecret,
+  REDACTED,
   redactAzureBlobSasTokens,
   sanitizeUrlForLogging,
 } from '../../../util/sanitizer';
@@ -276,15 +277,26 @@ const looksLikeCredentialPathSegment = (rawValue: string): boolean => {
   return looksLikeSecret(value);
 };
 
-const scrubCredentialPathSegments = (value: string): string =>
+// Collect references separately per provider, keeping the same inline
+// replacement throughout a projection (including raw HTTP and JSON).
+class CredentialPaths extends Set<string> {
+  constructor(readonly marker?: string) {
+    super();
+  }
+}
+
+const scrubCredentialPathSegments = (value: string, marker: string): string =>
   value.replace(URL_PATH_SEGMENT, (match, segment) =>
-    looksLikeCredentialPathSegment(segment) ? '/[REDACTED]' : match,
+    looksLikeCredentialPathSegment(segment) ? '/' + marker : match,
   );
 
-const scrubKnownWebhookPathCredentials = (value: string): string => {
+const scrubKnownWebhookPathCredentials = (value: string, marker: string): string => {
   const hostname = value.match(URL_HOST)?.[1]?.toLowerCase();
   if (hostname === 'hooks.slack.com') {
-    return value.replace(/(\/services\/[^/?#\s]+\/[^/?#\s]+\/)[^/?#\s]+/i, '$1[REDACTED]');
+    return value.replace(
+      /(\/services\/[^/?#\s]+\/[^/?#\s]+\/)[^/?#\s]+/i,
+      (_match, prefix) => prefix + marker,
+    );
   }
   if (
     hostname === 'discord.com' ||
@@ -292,26 +304,30 @@ const scrubKnownWebhookPathCredentials = (value: string): string => {
     hostname === 'discordapp.com' ||
     hostname?.endsWith('.discordapp.com')
   ) {
-    return value.replace(/(\/api\/webhooks\/[^/?#\s]+\/)[^/?#\s]+/i, '$1[REDACTED]');
+    return value.replace(
+      /(\/api\/webhooks\/[^/?#\s]+\/)[^/?#\s]+/i,
+      (_match, prefix) => prefix + marker,
+    );
   }
   return value;
 };
 
 // Operate on URL text so Nunjucks placeholders remain intact and safe query
 // settings retain their exact representation.
-const scrubProviderUrl = (value: string, templatePaths?: Set<string>): string => {
+const scrubProviderUrl = (value: string, templatePaths?: CredentialPaths): string => {
+  const marker = templatePaths?.marker ?? REDACTED;
   const scrubbed = value
     .replace(URL_USERINFO, (match, prefix, userinfo) =>
-      isTemplatedUrlUserinfo(userinfo, templatePaths) ? match : `${prefix}[REDACTED]@`,
+      isTemplatedUrlUserinfo(userinfo, templatePaths) ? match : `${prefix}${marker}@`,
     )
     .replace(URL_QUERY_PARAMETER, (match, separator, name, parameterValue) =>
       looksLikeUrlCredentialParameter(name) &&
       !preserveCredentialTemplate(parameterValue, templatePaths)
-        ? `${separator}${name}=[REDACTED]`
+        ? `${separator}${name}=${marker}`
         : match,
     );
   return URL_PROTOCOL.test(scrubbed)
-    ? scrubKnownWebhookPathCredentials(scrubCredentialPathSegments(scrubbed))
+    ? scrubKnownWebhookPathCredentials(scrubCredentialPathSegments(scrubbed, marker), marker)
     : scrubbed;
 };
 
@@ -332,7 +348,8 @@ const MULTIPART_BOUNDARY_PARAMETER =
   /^Content-Type\s*:\s*multipart\/form-data[^\r\n]*?\bboundary=(?:"([^"]+)"|([^;\s]+))/im;
 const MULTIPART_FIELD_NAME = /Content-Disposition\s*:[^\r\n]*\bname=(?:"([^"]+)"|([^;\s]+))/i;
 
-const scrubHttpBodyString = (body: string, templatePaths?: Set<string>): string => {
+const scrubHttpBodyString = (body: string, templatePaths?: CredentialPaths): string => {
+  const marker = templatePaths?.marker ?? REDACTED;
   try {
     const parsed = JSON.parse(body) as unknown;
     if (parsed && typeof parsed === 'object') {
@@ -343,24 +360,22 @@ const scrubHttpBodyString = (body: string, templatePaths?: Set<string>): string 
   }
 
   if (!body.includes('=')) {
-    return looksLikeCredentialValue(body, templatePaths) ? '[REDACTED]' : body;
+    return looksLikeCredentialValue(body, templatePaths) ? marker : body;
   }
 
   const scrubbed = body.replace(FORM_PARAMETER, (match, separator, key, value) =>
     (looksLikeUrlCredentialParameter(key) || looksLikeCredentialValue(value, templatePaths)) &&
     !preserveCredentialTemplate(value, templatePaths)
-      ? `${separator}${key}=[REDACTED]`
+      ? `${separator}${key}=${marker}`
       : match,
   );
-  return scrubbed !== body || !looksLikeCredentialValue(body, templatePaths)
-    ? scrubbed
-    : '[REDACTED]';
+  return scrubbed !== body || !looksLikeCredentialValue(body, templatePaths) ? scrubbed : marker;
 };
 
 const scrubRawMultipartBody = (
   body: string,
   boundary: string,
-  templatePaths?: Set<string>,
+  templatePaths?: CredentialPaths,
 ): string =>
   body
     .split(`--${boundary}`)
@@ -379,7 +394,7 @@ const scrubRawMultipartBody = (
         if (preserveCredentialTemplate(value.trim(), templatePaths)) {
           return part;
         }
-        return `${part.slice(0, valueStart)}[REDACTED]${ending}`;
+        return `${part.slice(0, valueStart)}${templatePaths?.marker ?? REDACTED}${ending}`;
       }
       const scrubbedValue = scrubHttpBodyString(value, templatePaths);
       return scrubbedValue === value
@@ -390,7 +405,8 @@ const scrubRawMultipartBody = (
 
 // Only scan the header block, so body content that happens to resemble a
 // credential header is not rewritten during persistence.
-const scrubRawHttpRequest = (raw: string, templatePaths?: Set<string>): string => {
+const scrubRawHttpRequest = (raw: string, templatePaths?: CredentialPaths): string => {
+  const marker = templatePaths?.marker ?? REDACTED;
   const boundary = raw.match(/\r?\n\r?\n/);
   const headerEnd = boundary?.index ?? raw.length;
   const headerBlock = raw.slice(0, headerEnd);
@@ -405,12 +421,12 @@ const scrubRawHttpRequest = (raw: string, templatePaths?: Set<string>): string =
       .replace(
         requestLine,
         (_match, method, target, protocol) =>
-          `${method}${scrubCredentialPathSegments(scrubProviderUrl(target, templatePaths))}${protocol}`,
+          `${method}${scrubCredentialPathSegments(scrubProviderUrl(target, templatePaths), marker)}${protocol}`,
       )
       .replace(headerLine, (match, indent, name, headerSeparator, value) =>
         looksLikeHeaderCredential(name, value, templatePaths) &&
         !preserveCredentialTemplate(value, templatePaths)
-          ? `${indent}${name}${headerSeparator}[REDACTED]`
+          ? `${indent}${name}${headerSeparator}${marker}`
           : match,
       ) +
     separator +
@@ -521,7 +537,7 @@ const walkValue = (
   parentKey: string | undefined,
   seen: WeakSet<object>,
   depth: number,
-  templatePaths?: Set<string>,
+  templatePaths?: CredentialPaths,
   inHttpBody = false,
   credentialEnvSelectors?: ReadonlySet<string>,
 ): unknown => {
@@ -533,7 +549,9 @@ const walkValue = (
       return scrubHttpBodyString(value, templatePaths);
     }
     const scrubbedUrl = scrubProviderUrl(value, templatePaths);
-    return scrubbedUrl !== value || !looksLikeSecret(value.trim()) ? scrubbedUrl : '[REDACTED]';
+    return scrubbedUrl !== value || !looksLikeSecret(value.trim())
+      ? scrubbedUrl
+      : (templatePaths?.marker ?? REDACTED);
   }
 
   if (!value || typeof value !== 'object') {
@@ -579,6 +597,11 @@ const walkValue = (
     }
 
     const record = value as Record<string, unknown>;
+    // Mark body fields before JSON or multipart data is serialized.
+    const missing = (key: string, field: unknown) =>
+      isHttpBody && templatePaths?.marker && field ? [[key, templatePaths.marker]] : [];
+    const secretField = (key: string, field: unknown) =>
+      preserveCredentialTemplate(field, templatePaths) ? [[key, field]] : missing(key, field);
 
     // HTTP multipart values are request-body content; credential field names
     // remove their value, while neutral fields still get body-string scrubbing.
@@ -587,13 +610,13 @@ const walkValue = (
       return Object.fromEntries(
         Object.entries(record).flatMap(([key, nested]) => {
           if (key === 'value' && credentialField) {
-            return preserveCredentialTemplate(nested, templatePaths) ? [[key, nested]] : [];
+            return secretField(key, nested);
           }
           if (key === 'value' && typeof nested === 'string') {
             return [[key, scrubHttpBodyString(nested, templatePaths)]];
           }
           if (credentialField && looksLikeCredential(key)) {
-            return preserveCredentialTemplate(nested, templatePaths) ? [[key, nested]] : [];
+            return secretField(key, nested);
           }
           return [
             [
@@ -618,7 +641,9 @@ const walkValue = (
           if (typeof nestedValue === 'string') {
             recordCredentialTemplatePaths(nestedValue, templatePaths);
           }
-          return typeof nestedValue === 'boolean' ? [[key, nestedValue]] : [];
+          return typeof nestedValue === 'boolean'
+            ? [[key, nestedValue]]
+            : missing(key, nestedValue);
         }
         const credential = isHeaders
           ? looksLikeHeaderCredential(key, nestedValue)
@@ -632,7 +657,7 @@ const walkValue = (
           (isApiKeyAuth && key === 'value') ||
           (isEnv && credentialEnvSelectors?.has(key))
         ) {
-          return preserveCredentialTemplate(nestedValue, templatePaths) ? [[key, nestedValue]] : [];
+          return secretField(key, nestedValue);
         }
         return [
           [
@@ -692,10 +717,10 @@ const omitReferencedProviderEnv = (
 export const omitProviderCredentials = (
   value: unknown,
   parentKey?: string,
-  templatePaths?: Set<string>,
+  templatePaths?: CredentialPaths,
 ): unknown => {
   const credentialEnvSelectors = new Set<string>();
-  const providerTemplatePaths = new Set<string>();
+  const providerTemplatePaths = new CredentialPaths(templatePaths?.marker);
   collectCredentialEnvSelectors(value, credentialEnvSelectors, new WeakSet<object>(), 0);
   credentialEnvSelectors.forEach((name) =>
     providerTemplatePaths.add(serializeCredentialTemplatePath(['env', name])),
@@ -713,8 +738,8 @@ export const omitProviderCredentials = (
   return omitReferencedProviderEnv(sanitized, providerTemplatePaths);
 };
 
-const scrubProviderIdentifier = (value: string, templatePaths?: Set<string>): string =>
-  scrubProviderUrl(redactAzureBlobSasTokens(value), templatePaths);
+const scrubProviderIdentifier = (value: string, templatePaths?: CredentialPaths): string =>
+  scrubProviderUrl(redactAzureBlobSasTokens(value, templatePaths?.marker), templatePaths);
 
 const normalizeLocalConfig = (config: Partial<UnifiedConfig>): Partial<UnifiedConfig> =>
   hasOwn(config, 'providers')
@@ -759,7 +784,7 @@ const omitConfiguredProvidersCredentials = (
 
 const omitAssertionProviderCredentials = (
   assertions: unknown,
-  templatePaths?: Set<string>,
+  templatePaths?: CredentialPaths,
 ): unknown => {
   if (!Array.isArray(assertions)) {
     return assertions;
@@ -775,7 +800,7 @@ const omitAssertionProviderCredentials = (
       ...assertion,
       ...(typeof assertion.value === 'string' &&
       (assertionType === 'webhook' || assertionType === 'not-webhook')
-        ? { value: scrubProviderUrl(redactAzureBlobSasTokens(assertion.value), templatePaths) }
+        ? { value: scrubProviderIdentifier(assertion.value, templatePaths) }
         : {}),
       ...(hasOwn(assertion, 'provider')
         ? { provider: omitConfiguredProviderCredentials(assertion.provider, templatePaths) }
@@ -952,7 +977,7 @@ const omitRedteamProviderCredentials = (redteam: unknown, templatePaths?: Set<st
 // Prompts can be either strings or `{ raw, label, config }` objects whose
 // `config` is merged into provider config at runtime. Walk the embedded
 // configs so we do not bypass redaction via the prompt slot.
-const omitPromptCredentials = (prompts: unknown, templatePaths?: Set<string>): unknown => {
+const omitPromptCredentials = (prompts: unknown, templatePaths?: CredentialPaths): unknown => {
   if (typeof prompts === 'string' || prompts === undefined || prompts === null) {
     return prompts;
   }
@@ -964,7 +989,10 @@ const omitPromptCredentials = (prompts: unknown, templatePaths?: Set<string>): u
   }
   if (!hasOwn(prompts, 'config')) {
     return Object.fromEntries(
-      Object.entries(prompts).map(([key, value]) => [redactAzureBlobSasTokens(key), value]),
+      Object.entries(prompts).map(([key, value]) => [
+        redactAzureBlobSasTokens(key, templatePaths?.marker),
+        value,
+      ]),
     );
   }
   return {
@@ -1211,9 +1239,12 @@ const omitRedteamContextCredentialVars = (
   };
 };
 
-const buildSanitizedConfig = (config: Partial<UnifiedConfig>): Partial<UnifiedConfig> => {
-  const templatePaths = new Set<string>();
-  const configWithoutAzureSas = redactAzureBlobSasTokens(config);
+const buildSanitizedConfig = (
+  config: Partial<UnifiedConfig>,
+  marker?: string,
+): Partial<UnifiedConfig> => {
+  const templatePaths = new CredentialPaths(marker);
+  const configWithoutAzureSas = redactAzureBlobSasTokens(config, marker);
   // The YAML editor may contain untyped fields before server-side schema parsing.
   const rawEditorConfig = configWithoutAzureSas as Partial<UnifiedConfig> & {
     providerPromptMap?: unknown;
@@ -1311,9 +1342,10 @@ const buildSanitizedConfig = (config: Partial<UnifiedConfig>): Partial<UnifiedCo
 // loses unsaved UI work but never leaks credentials.
 export const omitPersistedSensitiveValues = (
   config: Partial<UnifiedConfig>,
+  marker?: string,
 ): Partial<UnifiedConfig> => {
   try {
-    return buildSanitizedConfig(config);
+    return buildSanitizedConfig(config, marker);
   } catch (err) {
     if (typeof console !== 'undefined' && console.error) {
       console.error('[evalConfig] credential redaction failed; persisting defaults', err);
