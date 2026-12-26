@@ -19,28 +19,14 @@ defaultTest:
     provider:
       id: anthropic:messages:claude-haiku-5-5
       config: *foundry
+  assert:
+    - type: llm-rubric
+      value: 'The answer accurately explains {{concept}} to a beginner and defines any technical terms it uses.'
 
 tests:
   - vars:
       concept: machine learning
-    assert:
-      - type: contains-any
-        value: ['algorithm', 'data', 'pattern', 'model']
-      - type: llm-rubric
-        value: The explanation should be clear and accessible to beginners
-
   - vars:
       concept: blockchain
-    assert:
-      - type: contains-any
-        value: ['decentralized', 'ledger', 'transaction', 'block']
-      - type: llm-rubric
-        value: The explanation should avoid technical jargon
-
   - vars:
       concept: quantum computing
-    assert:
-      - type: contains-any
-        value: ['qubit', 'superposition', 'quantum']
-      - type: llm-rubric
-        value: The explanation should use helpful analogies
