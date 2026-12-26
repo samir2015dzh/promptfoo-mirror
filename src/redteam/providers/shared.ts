@@ -8,7 +8,6 @@ import { getEnvBool } from '../../envars';
 import logger from '../../logger';
 import { createOpenAiTextProvider } from '../../providers/openai/responses';
 import { PromptfooChatCompletionProvider } from '../../providers/promptfoo';
-import { parseChatPrompt } from '../../providers/shared';
 import {
   createProviderRateLimitOptions,
   getProviderCallExecutionContext,
@@ -34,6 +33,7 @@ import {
   type TokenUsage,
   type VarValue,
 } from '../../types/index';
+import { getMessageText, parseChatPrompt } from '../../util/chatPrompt';
 import { isCallerAbortError } from '../../util/fetch/requestSignal';
 import {
   composeResponseHeadersObservers,
@@ -42,7 +42,6 @@ import {
 } from '../../util/fetch/responseHeadersObserver';
 import invariant from '../../util/invariant';
 import { safeJsonStringify } from '../../util/json';
-import { getMessageText } from '../../util/providerResponse';
 import { TokenUsageTracker } from '../../util/tokenUsage';
 import {
   accumulateGradingResponseTokenUsage,

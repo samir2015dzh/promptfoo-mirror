@@ -1,8 +1,8 @@
 import { isGraderFailure } from '../matchers/llmGrading';
 import { matchesModeration } from '../matchers/moderation';
-import { parseChatPrompt } from '../providers/shared';
+import { getMessageText, parseChatPrompt } from '../providers/shared';
 import invariant from '../util/invariant';
-import { getActualPromptWithFallback, getMessageText } from '../util/providerResponse';
+import { getActualPromptWithFallback } from '../util/providerResponse';
 
 import type { AssertionParams, GradingResult } from '../types/index';
 
