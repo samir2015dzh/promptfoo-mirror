@@ -1005,3 +1005,84 @@ it('recovers unnamed inputs when an older report has no hook source indices', as
   );
   expect(await outputs(result)).toEqual(['Hello Bob', 'Hello Bob']);
 });
+
+it.each(['beforeEach', 'beforeAll'])(
+  'replays only the selected expansion tuples with %s',
+  async (stage) => {
+    const hook = file(
+      'suffix.mjs',
+      `export function beforeEach({ test }) { test.vars.suffix = '!'; return { test }; }
+     export function beforeAll(context) { context.suite.scenarios[0].tests[0].vars.suffix = '!'; return context; }`,
+    );
+    const test = {
+      vars: { a: ['A', 'B'] },
+      assert: [{ type: 'regex', value: 'A1|B2' }],
+    };
+    const config = {
+      prompts: ['{{a}}{{b}}{{suffix}}'],
+      extensions: [`file://${hook}:${stage}`],
+      defaultTest: { vars: { b: ['1', '2'] } },
+      scenarios: [{ config: [{}], tests: [test] }],
+    };
+    const prior = await run(config, { write: true });
+    const result = await run(config, { write: true, filterFailing: prior.id });
+    expect(await outputs(result)).toEqual(['B1!', 'A2!']);
+    expect(await outputs(await run(config, { filterFailing: result.id }))).toEqual(['B1!', 'A2!']);
+  },
+);
+
+it.each([true, false])(
+  'reruns transformed inputs with their state (indexed %s)',
+  async (indexed) => {
+    const test = {
+      vars: { a: ['A', 'B'], b: ['1', '2'] },
+      options: {
+        transformVars:
+          '({ a: (vars.swap ? [...vars.a].reverse() : vars.a).map(v => v.toLowerCase()) })',
+      },
+      assert: [{ type: 'regex', value: 'a1|b2' }],
+    };
+    const scalar = { ...test, vars: { a: 'C', b: '3' }, options: { transformVars: '({})' } };
+    const config = { prompts: ['{{a}}{{b}}-{{_turn}}'], tests: [test, scalar] };
+    const json = file('sessions.json', '');
+    await run(config, { output: [json] });
+    const report = JSON.parse(readFileSync(json, 'utf8'));
+    for (const row of report.results.results) {
+      row.vars._turn = String(row.testIdx);
+      if (!indexed) {
+        delete row.testCase.metadata.__promptfoo.expansionId;
+      }
+      if (row.testIdx === 2) {
+        row.failureReason = ResultFailureReason.ERROR;
+      }
+    }
+    file('sessions.json', JSON.stringify(report));
+    const result = await run(config, {
+      write: true,
+      filterFailingOnly: json,
+      filterErrorsOnly: json,
+    });
+    const expected = ['a2-1', 'b1-2', 'C3-4'];
+    expect(await outputs(result)).toEqual(expected);
+    const reordered = { ...config, defaultTest: { vars: { swap: true } } };
+    expect(await outputs(await run(reordered, { filterFailing: result.id }))).toEqual([
+      'b1-2',
+      'a2-1',
+      'C3-4',
+    ]);
+  },
+);
+
+it('retries only the failed occurrence of identical expanded inputs', async () => {
+  const config = {
+    tests: [{ vars: { name: ['Bob', 'Bob'] }, options: { transformVars: '({})' } }],
+  };
+  const target = vi.spyOn(EchoProvider.prototype, 'callApi');
+  target.mockResolvedValueOnce({ output: 'Hello Bob' }).mockResolvedValueOnce({ error: 'offline' });
+  const prior = await run(config, { write: true, cache: false });
+  target.mockResolvedValueOnce({ error: 'offline' });
+  const result = await run(config, { write: true, cache: false, filterErrorsOnly: prior.id });
+  expect(await result.getResults()).toHaveLength(1);
+  const retry = await doEval({ retryErrors: true }, {}, undefined, {});
+  expect(await outputs(retry)).toEqual(['Hello Bob']);
+});

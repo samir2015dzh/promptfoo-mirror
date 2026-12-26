@@ -71,6 +71,7 @@ import {
   TestSuiteConfigSchema,
 } from '../types/index';
 import { type ApiProvider, isApiProvider } from '../types/providers';
+import { identifyExpansions } from '../util/comparison';
 import { createDefaultPromptMetrics, updatePromptResultCounts } from '../util/eval/promptMetrics';
 import { isNonTransientHttpStatus } from '../util/fetch/errors';
 import { waitForPromiseWithAbort } from '../util/fetch/requestSignal';
@@ -1191,18 +1192,14 @@ function appendRunEvalOptionsForTestCase({
   const promptPrefix = testCase.options?.prefix ?? getDefaultTest(testSuite)?.options?.prefix ?? '';
   const promptSuffix = testCase.options?.suffix ?? getDefaultTest(testSuite)?.options?.suffix ?? '';
   const varCombinations = getTestVarCombinations(testCase);
-  // Transforms can introduce expansion even when the authored inputs are scalar.
-  // Keep the keys with the source so a later retry also detects a collapsed expansion.
-  if (testCase.options?.transformVars || testSuite.extensions?.length) {
-    const expandedVarKeys = Object.keys(testCase.vars ?? {}).filter((key) =>
-      canExpandVariable(testCase.vars?.[key]),
+  const { combinations, ...source } = testCase.metadata?.__promptfoo ?? {};
+  const keys = identifyExpansions(testCase, varCombinations);
+  if (combinations) {
+    const available = new Set(keys);
+    invariant(
+      Object.keys(combinations).every((key) => available.has(key)),
+      'Missing selected variable combination',
     );
-    if (expandedVarKeys.length) {
-      testCase.metadata = {
-        ...testCase.metadata,
-        __promptfoo: { ...testCase.metadata?.__promptfoo, expandedVarKeys },
-      };
-    }
   }
 
   const globalRepeat = normalizeRepeatCount(options.repeat);
@@ -1213,6 +1210,18 @@ function appendRunEvalOptionsForTestCase({
   };
   for (let repeatIndex = 0; repeatIndex < testRepeat; repeatIndex++) {
     for (const [varCombinationIndex, vars] of varCombinations.entries()) {
+      const key = keys[varCombinationIndex];
+      const runtime = key && combinations?.[key];
+      if (combinations && !runtime) {
+        continue;
+      }
+      const expanded =
+        key === undefined
+          ? testCase
+          : {
+              ...testCase,
+              metadata: { ...testCase.metadata, __promptfoo: { ...source, expansionId: key } },
+            };
       appendRunEvalOptionsForVars({
         concurrency,
         conversations,
@@ -1228,10 +1237,10 @@ function appendRunEvalOptionsForTestCase({
           testRepeat > 1 ? `test-${testCaseIndex}-vars-${varCombinationIndex}` : undefined,
         repeatIndex,
         runEvalOptions,
-        testCase,
+        testCase: expanded,
         testIdx: nextTestIdx,
         testSuite,
-        vars,
+        vars: runtime ? { ...vars, ...runtime } : vars,
       });
       nextTestIdx++;
     }
@@ -1765,13 +1774,7 @@ async function filterCompletedResumeSteps(
       'Cannot verify the recorded ERROR input. Existing errors were preserved.',
     );
     const current = planned.metadata?.__promptfoo;
-    const memberKeys: string[] = [
-      ...(source?.expandedVarKeys ?? []),
-      ...(current?.expandedVarKeys ?? []),
-    ];
-    const sameMembers = memberKeys.every((key) =>
-      isDeepStrictEqual(saved.vars?.[key], planned.vars?.[key]),
-    );
+    const sameMembers = sameRetryExpansion(saved, planned);
     if (
       override &&
       single &&
@@ -1789,6 +1792,7 @@ async function filterCompletedResumeSteps(
     const dynamic =
       !override &&
       (single || sameSource) &&
+      (!current?.expansionId || source?.expansionId === current.expansionId) &&
       Boolean(config.extensions?.length || planned.options?.transformVars);
     invariant(
       sameMembers && isDeepStrictEqual(retryInput(saved, dynamic), retryInput(planned, dynamic)),
@@ -1803,6 +1807,21 @@ async function filterCompletedResumeSteps(
     }
   }
   return pending;
+}
+
+// Check the tuple saved before hooks, even if a hook rewrote its variables.
+// Older rows lack tuple IDs. Never mistake a scalar for an unexpanded list.
+function sameRetryExpansion(saved: AtomicTestCase, planned: AtomicTestCase) {
+  const id = saved.metadata?.__promptfoo?.expansionId;
+  if (id !== undefined && id !== (planned.metadata?.__promptfoo?.expansionId ?? '')) {
+    return false;
+  }
+  return Object.entries(planned.vars ?? {}).every(
+    ([key, value]) =>
+      !Array.isArray(value) ||
+      !canExpandVariable(value) ||
+      isDeepStrictEqual(saved.vars?.[key], value),
+  );
 }
 
 // The evaluator initializes target delays at runtime. A shared grader may have

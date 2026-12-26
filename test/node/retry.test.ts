@@ -23,6 +23,7 @@ import { loadApiProvider } from '../../src/providers';
 import { EchoProvider } from '../../src/providers/echo';
 import * as sharing from '../../src/share';
 import { ResultFailureReason } from '../../src/types/index';
+import { expansionId } from '../../src/util/comparison';
 import { setConfigDirectoryPath } from '../../src/util/config/manage';
 import { createEvaluateResult } from '../factories/eval';
 import { clearEvalTables } from '../util/evalDb';
@@ -263,8 +264,11 @@ it('checks expanded members produced by transformVars before retrying any row', 
   const record = await create({
     defaultTest: { options: { transformVars: '({ name: ["B", "A"], nonce: context.uuid })' } },
   });
-  const metadata = { __promptfoo: { sourceTestIndex: 0 } };
-  const input = { metadata, vars: { name: 'B', nonce: 'old' } };
+  const vars = { name: 'B', nonce: 'old' };
+  const metadata = {
+    __promptfoo: { sourceTestIndex: 0, expansionId: expansionId({ name: ['A', 'B'] }, vars) },
+  };
+  const input = { metadata, vars };
   const id = await seed(record, ERROR, 1, 0, input);
   const target = vi.spyOn(EchoProvider.prototype, 'callApi');
   await expect(retryCommand(record.id, flags)).rejects.toThrow(/planned test differs/);

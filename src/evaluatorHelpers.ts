@@ -1069,13 +1069,17 @@ export function buildScenarioTests(
     metadata.conversationId ??= `__scenario_${scenarioIndex}__`;
     // Multiple scenarios can intentionally share a conversation.
     const { scenarioRows, ...source } = metadata.__promptfoo ?? {};
+    const row = scenarioRows?.[scenarioIndex];
     metadata.__promptfoo = { ...source, scenarioIndex };
+    if (row?.combinations) {
+      metadata.__promptfoo.combinations = row.combinations;
+    }
 
     return {
       ...defaultTest,
       ...data,
       ...test,
-      vars: { ...defaultTest?.vars, ...data.vars, ...test.vars, ...scenarioRows?.[scenarioIndex] },
+      vars: { ...defaultTest?.vars, ...data.vars, ...test.vars, ...row?.vars },
       options: { ...defaultTest?.options, ...data.options, ...test.options },
       assert: [...(data.assert || []), ...(test.assert || [])],
       metadata,
@@ -1141,13 +1145,6 @@ export async function applyInputTransform(
     return;
   }
 
-  const choices = testCase.metadata?.__promptfoo?.selectedVarIndices;
-  const values = choices && testCase.vars?.[choices.key];
-  const selected =
-    Array.isArray(values) && Array.isArray(choices?.indices)
-      ? new Set(choices.indices.map((index: number) => values[index]))
-      : undefined;
-
   const transformedVars = await transform(
     inputTransform,
     testCase.vars,
@@ -1162,12 +1159,5 @@ export async function applyInputTransform(
     typeof transformedVars === 'object',
     'Transform function did not return a valid object',
   );
-  const vars: Record<string, VarValue> = { ...testCase.vars, ...transformedVars };
-  if (selected) {
-    const output = vars[choices.key];
-    const kept = Array.isArray(output) ? output.filter((value) => selected.has(value)) : [];
-    invariant(new Set(kept).size === selected.size, 'Missing selected array members.');
-    vars[choices.key] = kept;
-  }
-  testCase.vars = vars;
+  testCase.vars = { ...testCase.vars, ...transformedVars };
 }

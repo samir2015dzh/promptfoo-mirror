@@ -6,6 +6,7 @@ import logger from '../../logger';
 import Eval from '../../models/eval';
 import {
   deduplicateTestCases,
+  expansionId,
   extractRuntimeVars,
   filterRuntimeVars,
   matchesProviderAndScenario,
@@ -111,22 +112,6 @@ function disambiguate(matches: { test: TestCase; merged: TestCase }[], result: E
   return [...byKey.values()];
 }
 
-// Preserve the full transform input. Only pin members of a single unchanged array.
-function selectArrayMember(test: TestCase, saved: TestCase, vars: TestCase['vars']) {
-  const arrays = Object.entries(vars ?? {}).filter(([, value]) => Array.isArray(value));
-  if (arrays.length !== 1) {
-    return;
-  }
-  const [key, values] = arrays[0];
-  const value = saved.vars?.[key];
-  if (Array.isArray(values) && typeof value === 'string' && values.includes(value)) {
-    const internal = test.metadata?.__promptfoo;
-    const selectedVarIndices = internal?.selectedVarIndices ?? { key, indices: [] };
-    selectedVarIndices.indices.push(values.indexOf(value));
-    test.metadata = { ...test.metadata, __promptfoo: { ...internal, selectedVarIndices } };
-  }
-}
-
 function matchResults(
   tests: Tests,
   suite: TestSuite,
@@ -152,6 +137,7 @@ function matchResults(
     return { test, merged };
   });
   const matched = new Map<TestCase, { vars: TestCase['vars']; rank: number }>();
+  const combinations = new Map<TestCase, Map<string, TestCase['vars']>>();
   const unmatched: EvaluateResult[] = [];
   const savedScenarios = config?.scenarios?.flatMap((scenario) =>
     typeof scenario === 'string'
@@ -183,7 +169,10 @@ function matchResults(
             (test.options?.transformVars || defaultTest?.options?.transformVars) === transform) &&
           matchesProviderAndScenario(result, merged) &&
           (original
-            ? isDeepStrictEqual(test.vars ?? {}, 'vars' in original ? (original.vars ?? {}) : {})
+            ? isDeepStrictEqual(
+                filterRuntimeVars(test.vars) ?? {},
+                filterRuntimeVars('vars' in original ? original.vars : undefined) ?? {},
+              )
             : test.description === previous.description),
       );
       if (
@@ -208,6 +197,26 @@ function matchResults(
       }
     }
     return tests.filter(({ merged }) => resultIsForTestCase(result, merged));
+  }
+
+  function selectExpansion(test: TestCase, saved: TestCase, runtime: TestCase['vars']) {
+    // Older exports can still identify array members by their scalar tuple.
+    const key =
+      saved.metadata?.__promptfoo?.expansionId ??
+      expansionId(
+        {
+          ...defaultTest?.vars,
+          ...data?.[test.metadata?.__promptfoo?.scenarioIndex]?.vars,
+          ...test.vars,
+        },
+        saved.vars,
+      );
+    if (!key) {
+      return;
+    }
+    const selected = combinations.get(test) ?? new Map<string, TestCase['vars']>();
+    selected.set(key, selected.get(key) ?? runtime);
+    combinations.set(test, selected);
   }
 
   for (const saved of filteredResults) {
@@ -236,12 +245,10 @@ function matchResults(
     const runtime = extractRuntimeVars(result.vars);
     const rank = (legacy ? 0 : 2) + Number(Boolean(runtime));
     for (const test of selected) {
-      if (source.matches.length && !hasHooks && result.testCase?.options?.transformVars) {
-        selectArrayMember(test, result.testCase, {
-          ...defaultTest?.vars,
-          ...data?.[test.metadata?.__promptfoo?.scenarioIndex]?.vars,
-          ...test.vars,
-        });
+      // Keep the authored input intact. Pin individual expansions and their
+      // sessions after the transform, even when several prompts failed.
+      if (source.matches.length) {
+        selectExpansion(test, result.testCase, runtime);
       }
       if ((matched.get(test)?.rank ?? -1) < rank) {
         matched.set(test, { vars: runtime, rank });
@@ -251,6 +258,14 @@ function matchResults(
   const matchedTests = tests
     .filter((test) => matched.has(test))
     .map((test) => {
+      const selected = combinations.get(test);
+      if (selected) {
+        const choices = Object.fromEntries(
+          [...selected].map(([index, vars]) => [index, vars ?? {}]),
+        );
+        const internal = { ...test.metadata?.__promptfoo, combinations: choices };
+        return { ...test, metadata: { ...test.metadata, __promptfoo: internal } };
+      }
       const runtime = matched.get(test)?.vars;
       return runtime ? { ...test, vars: { ...test.vars, ...runtime } } : test;
     });
