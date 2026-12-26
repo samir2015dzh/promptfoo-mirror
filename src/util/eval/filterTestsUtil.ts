@@ -12,6 +12,7 @@ import {
 } from '../../util/comparison';
 import { pathExists } from '../../util/file';
 import { readOutput, resultIsForTestCase } from '../../util/index';
+import { providerToIdentifier } from '../provider';
 
 import type { EvaluateResult, TestCase, TestSuite, UnifiedConfig } from '../../types/index';
 
@@ -24,26 +25,6 @@ export class InvalidResultsFileError extends Error {}
  */
 type ResultFilterFn = (result: EvaluateResult) => boolean;
 type TestFilterFn = (test: TestCase) => boolean;
-
-/**
- * Merges defaultTest.vars into a test case's vars for comparison purposes.
- * This mirrors what prepareTests does in the evaluator, ensuring that when
- * we compare stored results (which have merged vars) with fresh test cases
- * (which don't), the vars will match.
- */
-function mergeDefaultVars(test: TestCase, defaultTest: TestSuite['defaultTest']): TestCase {
-  if (!defaultTest || typeof defaultTest === 'string') {
-    return test;
-  }
-  return {
-    ...test,
-    metadata: { ...defaultTest.metadata, ...test.metadata },
-    vars: {
-      ...defaultTest.vars,
-      ...test.vars,
-    },
-  };
-}
 
 async function loadResults(
   pathOrId: string,
@@ -96,7 +77,12 @@ function disambiguate(matches: { test: TestCase; merged: TestCase }[], result: E
     ? matches.filter(({ test }) => test.description === description)
     : matches;
   // The saved source index belongs to the prior config, not the current one.
-  const metadata = (test: TestCase) => ({ ...test?.metadata, __promptfoo: undefined });
+  const metadata = (test: TestCase) => ({
+    ...test?.metadata,
+    __promptfoo: undefined,
+    tracingEnabled: undefined,
+    evaluationId: undefined,
+  });
   const sameMetadata = named.filter(({ merged }) =>
     isDeepStrictEqual(metadata(merged), metadata(result.testCase)),
   );
@@ -147,19 +133,26 @@ function matchResults(
   filteredResults: EvaluateResult[],
   config: Partial<UnifiedConfig> | undefined,
 ) {
-  const { defaultTest, extensions, scenarios } = suite;
+  const { extensions, scenarios } = suite;
+  const defaultTest = typeof suite.defaultTest === 'object' ? suite.defaultTest : undefined;
   const hasHooks = Boolean(extensions?.length);
   const data = scenarios?.flatMap((scenario) => scenario.config);
   // Match in report order, but execute in config order. A newer report with merged
   // defaults outranks a legacy match, then prefer the row with saved session state.
-  const candidates = tests.map((test) => ({
-    test,
-    merged: mergeDefaultVars(test, defaultTest),
-  }));
+  const candidates = tests.map((test) => {
+    const scenario = data?.[test.metadata?.__promptfoo?.scenarioIndex];
+    if (!defaultTest && !scenario) {
+      return { test, merged: test };
+    }
+    const merged = {
+      ...test,
+      metadata: { ...defaultTest?.metadata, ...test.metadata },
+      vars: { ...defaultTest?.vars, ...scenario?.vars, ...test.vars },
+    };
+    return { test, merged };
+  });
   const matched = new Map<TestCase, { vars: TestCase['vars']; rank: number }>();
   const unmatched: EvaluateResult[] = [];
-  const defaultTransform =
-    typeof defaultTest === 'object' ? defaultTest?.options?.transformVars : undefined;
   const savedScenarios = config?.scenarios?.flatMap((scenario) =>
     typeof scenario === 'string'
       ? []
@@ -167,70 +160,74 @@ function matchResults(
   );
   // Older exports may lack the original config. In that case a unique
   // name and transform can still identify the definition without running it.
-  function matchSource(result: EvaluateResult) {
-    const previous = result.testCase;
+  function matchSource(saved: EvaluateResult) {
+    const previous = saved.testCase;
     const transform = previous?.options?.transformVars;
     const internal = previous?.metadata?.__promptfoo;
     const scenario = internal?.scenarioIndex;
-    if (!previous || (!transform && !hasHooks)) {
-      return [];
-    }
     const savedScenario = savedScenarios?.[scenario];
     const authored = scenario === undefined ? config?.tests : savedScenario?.tests;
     const index = internal?.sourceTestIndex;
     const source = Array.isArray(authored) && Number.isInteger(index) ? authored[index] : undefined;
     const original =
       source && typeof source === 'object' && !('path' in source) ? source : undefined;
-    const possible = candidates.filter(
-      ({ test, merged }) =>
-        (scenario !== undefined ||
-          (test.options?.transformVars || defaultTransform) === transform) &&
-        matchesProviderAndScenario(result, merged) &&
-        (original
-          ? isDeepStrictEqual(test.vars ?? {}, 'vars' in original ? (original.vars ?? {}) : {})
-          : test.description === previous.description),
-    );
-    if (
-      original &&
-      (!possible.length || !isDeepStrictEqual(savedScenario?.vars, data?.[scenario]?.vars))
-    ) {
-      // A removed transformed row is not a generated case or an unrelated
-      // current test that happens to have the same post-transform input.
-      return undefined;
-    }
-    if (!original && possible.length > 1) {
-      throw new InvalidResultsFileError(
-        'Ambiguous transformed test. Provide an export with the original config or use unique descriptions.',
+    // A provider module may use a different runtime ID. Compare declarations
+    // before constructing providers so excluded modules need not be available.
+    const id = original && 'provider' in original && providerToIdentifier(original.provider);
+    const result = id ? { ...saved, provider: { id } } : saved;
+    let matches: typeof candidates = [];
+    if (previous && (transform || hasHooks)) {
+      matches = candidates.filter(
+        ({ test, merged }) =>
+          (scenario !== undefined ||
+            (test.options?.transformVars || defaultTest?.options?.transformVars) === transform) &&
+          matchesProviderAndScenario(result, merged) &&
+          (original
+            ? isDeepStrictEqual(test.vars ?? {}, 'vars' in original ? (original.vars ?? {}) : {})
+            : test.description === previous.description),
       );
+      if (
+        original &&
+        (!matches.length || !isDeepStrictEqual(savedScenario?.vars, data?.[scenario]?.vars))
+      ) {
+        // Never replace a removed transformed row with another rendered input.
+        return undefined;
+      }
     }
-    return possible;
+    return { result, matches, ambiguous: !original && matches.length > 1 };
   }
 
-  for (const result of filteredResults) {
-    let matches = matchSource(result);
-    if (!matches) {
+  function matchVars(result: EvaluateResult, tests: typeof candidates) {
+    // Prefer the saved file reference over a rendered input from an older report.
+    const vars = result.testCase?.vars;
+    if (vars && Object.values(vars).some((v) => typeof v === 'string' && v.startsWith('file://'))) {
+      const referenced = { ...result, vars };
+      const matches = tests.filter(({ merged }) => resultIsForTestCase(referenced, merged));
+      if (matches.length) {
+        return matches;
+      }
+    }
+    return tests.filter(({ merged }) => resultIsForTestCase(result, merged));
+  }
+
+  for (const saved of filteredResults) {
+    const source = matchSource(saved);
+    if (!source) {
       continue;
     }
-    const fromSource = matches.length > 0;
-    // Prefer the saved file reference, but allow rendered inputs from older
-    // reports to match when the suite has no matching file (#5849).
-    const vars = result.testCase?.vars;
-    if (
-      !matches.length &&
-      vars &&
-      Object.values(vars).some((value) => typeof value === 'string' && value.startsWith('file://'))
-    ) {
-      const saved = { ...result, vars };
-      matches = candidates.filter(({ merged }) => resultIsForTestCase(saved, merged));
-    }
-    if (!matches.length) {
-      matches = candidates.filter(({ merged }) => resultIsForTestCase(result, merged));
-    }
+    const { result, ambiguous } = source;
+    const byVars = ambiguous ? source.matches : candidates;
+    let matches = ambiguous || !source.matches.length ? matchVars(result, byVars) : source.matches;
     const legacy = !matches.length;
     if (legacy && defaultTest) {
-      matches = candidates.filter(({ test }) => resultIsForTestCase(result, test));
+      matches = byVars.filter(({ test }) => resultIsForTestCase(result, test));
     }
     if (!matches.length) {
+      if (ambiguous) {
+        throw new InvalidResultsFileError(
+          'Ambiguous transformed test. Provide an export with the original config or use unique descriptions.',
+        );
+      }
       unmatched.push(result);
       continue;
     }
@@ -239,9 +236,9 @@ function matchResults(
     const runtime = extractRuntimeVars(result.vars);
     const rank = (legacy ? 0 : 2) + Number(Boolean(runtime));
     for (const test of selected) {
-      if (fromSource && !hasHooks && result.testCase?.options?.transformVars) {
+      if (source.matches.length && !hasHooks && result.testCase?.options?.transformVars) {
         selectArrayMember(test, result.testCase, {
-          ...(typeof defaultTest === 'object' ? defaultTest.vars : {}),
+          ...defaultTest?.vars,
           ...data?.[test.metadata?.__promptfoo?.scenarioIndex]?.vars,
           ...test.vars,
         });

@@ -917,7 +917,7 @@ it.each(['plain', 'scenario', 'inherited'])(
   },
 );
 
-it('uses runtime provider IDs for matching and keeps per-test declarations for replay', async () => {
+it('matches provider declarations without loading unrelated modules', async () => {
   const source = file(
     'target.cjs',
     `module.exports=class {
@@ -934,7 +934,9 @@ it('uses runtime provider IDs for matching and keeps per-test declarations for r
     scenarios: [{ config: [{}], tests: [{ ...tests[1], ...test }] }],
   };
   const prior = await run(config, { write: true });
-  const rerun = await run(config, { filterFailing: prior.id });
+  const unrelated = { ...tests[1], provider: 'file://missing.cjs' };
+  const scenarios = [{ config: [{}], tests: [unrelated, ...config.scenarios[0].tests] }];
+  const rerun = await run({ ...config, scenarios }, { filterFailing: prior.id });
   expect(await outputs(rerun)).toEqual(['override:Hello Alice', 'override:Hello Bob']);
   expect(rerun.config).toMatchObject({
     tests: [{ provider: test.provider }],
@@ -975,6 +977,7 @@ it('matches rendered scenario results by file reference and reads the current co
 
 it('disambiguates matching inputs using inherited and per-test metadata', async () => {
   const config = {
+    tracing: { enabled: true },
     defaultTest: { metadata: { team: 'example' } },
     tests: [
       { ...tests[0], metadata: { tier: 'gold' }, assert: [{ type: 'equals', value: 'wrong' }] },
@@ -986,4 +989,19 @@ it('disambiguates matching inputs using inherited and per-test metadata', async 
   expect(await rerun.getResults()).toMatchObject([
     { success: false, testCase: { metadata: { tier: 'silver', team: 'example' } } },
   ]);
+});
+
+it('recovers unnamed inputs when an older report has no hook source indices', async () => {
+  const hook = file('noop.mjs', 'export function beforeAll(context) { return context; }');
+  const rows = [tests[0], { ...tests[1], assert: [{ type: 'equals', value: 'wrong' }] }];
+  const config = {
+    tests: rows,
+    scenarios: [{ config: [{ vars: { locale: 'en' } }], tests: rows }],
+  };
+  const prior = await run(config, { write: true });
+  const result = await run(
+    { ...config, extensions: [`file://${hook}:beforeAll`] },
+    { filterFailing: prior.id },
+  );
+  expect(await outputs(result)).toEqual(['Hello Bob', 'Hello Bob']);
 });
